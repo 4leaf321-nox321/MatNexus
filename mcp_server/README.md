@@ -141,7 +141,7 @@ ms)를 알린다 — 「관리 → 사용 현황」 의 MCP 숫자가 여기서 
     resolve_property(name)             물성 이름 → 물성 키 **값을 묻기 전에**
     find_by_property(property, unit,   값으로 재료를 찾는다
                      near|min|max)
-    ★ get_criteria(재질, failure_mode, 허용치 — 문헌 값을 재질 · 고장모드 · 지표 · 시험법으로 묶어
+    get_criteria(재질, failure_mode,   허용치 — 문헌 값을 재질 · 고장모드 · 지표 · 시험법으로 묶어
       metric, test_method, max_tier)   줄마다 대표 · 하한 · 상한 · 응력 성분 · 출처 · 등급(문헌만)
     get_property_classification(       물성 분류 — 분야 › 물성군 › 물성(ADR 0054).
                      field?)           분야를 주면 군 안의 물성까지
@@ -263,7 +263,7 @@ AI 가 상태를 바꾸면 자료 관리자에게 알림이 간다(채택도, 20
                connector_id?, offset?) scope=all 이면 전사
     list_test_runs(material_id?, ...)  시험 목록
     get_test_run(test_run_id)          조건·시편·채택된 처리 결과 · 곡선 출처(curve_origin)
-    ★ curve_quality(test_run_id)       곡선이 잰 곡선처럼 생겼나 — 출처 · 첫 점 응력 · 꺾임 · 기울기
+    curve_quality(test_run_id)         곡선이 잰 곡선처럼 생겼나 — 출처 · 첫 점 응력 · 꺾임 · 기울기
                                        대 영률. 출처와 모양이 어긋나면 agreement 경고(ADR 0096)
     list_specimens(material?, q?, ...) 시편을 재료를 거치지 않고 — 규격·방향으로
     ★ relocate_specimens(ids, 두께)    다른 두께의 같은 재료로 — 걸린 카드는 미리보기가 보인다(ADR 0042)
@@ -333,6 +333,8 @@ SP(Standard Platform)의 코어(부서 · 기관 · 장비 · PLM · 물성 …)
 ### 덱
 
     list_unit_systems()                낼 수 있는 단위계 — 뽑기 전에 고른다
+    deck_readiness(material)           이 재료로 어느 솔버 형식이 나오나 · 안 나오면 무엇이 없고
+                                       어디서 채우나 — 덱을 시도하기 전에
     render_card_deck(card, fmt,        카드 하나 → 덱 본문. **units 를 꼭 넘겨라**
                      units)
     check_card_deck(card, fmt, units,  뽑은 덱을 되읽어 카드와 대조 — 건네기 전에. 짝 카드 ·
@@ -341,7 +343,7 @@ SP(Standard Platform)의 코어(부서 · 기관 · 장비 · PLM · 물성 …)
                include_text)           include_text=True (500줄 넘으면 잘린다). 소성 없이 나간
                                        줄은 fallbacks(on_missing_yield="reject" 면 뺀다), 줄마다
                                        계보는 rows, 받는 쪽 덱의 ro · e · pr 은 keep_deck_values
-    ★ card_lineage(card | deck)        덱 값의 출처를 거꾸로 — 카드 · 재료 · 근거 시험 · 값마다
+    card_lineage(card | deck)          덱 값의 출처를 거꾸로 — 카드 · 재료 · 근거 시험 · 값마다
                                        출처. 덱 글자면 머리 주석을 MID 에 묶는다
     get_verify_kit(card, fmt)          1요소 검증 모델 — 모델 · 재료 덱 · 기대 응답(README)을
                                        파일마다 글로. 늘 mm · N · tonne

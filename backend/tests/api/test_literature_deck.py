@@ -275,6 +275,34 @@ class Test매핑을_거친다:
         # 가상 재료는 DB 에 없다 — 덱을 낼 때마다 재료가 생기면 안 된다.
         assert made.material not in db
 
+    def test_정합_짝은_범위의_끝_줄을_고르지_않는다(self, db: Session, tmp_path: Path) -> None:
+        """2026-11-28 전반 점검: 짝을 행 전부에서 등급 합만으로 골라, 「minimum」 하한 줄이
+        합성 곡선의 인장강도로 섰다 — 대표값 순위가 뒤로 보내는 값이다."""
+        sus, _ = load(db, tmp_path)
+        add_value(db, sus, "mechanical.yield_strength", 215e6, "Pa", tier=1)
+        add_value(db, sus, "mechanical.tensile_strength", 200e6, "Pa", tier=1)
+        db.add(
+            CatalogValue(
+                mt_id=next(_NEXT),
+                material_id=sus,
+                property_key="mechanical.tensile_strength",
+                value_num=230e6,
+                unit="Pa",
+                quality_tier=1,
+                conditions={"bound": "lower"},
+            )
+        )
+        db.commit()
+        add_value(db, sus, "mechanical.tensile_strength", 520e6, "Pa", tier=3)
+        material = db.get(CatalogMaterial, sus)
+        assert material is not None
+        made = literature_material.virtual(db, material, synthesize=True)
+        declared = {
+            row["item"]: row["points"][0]["value_si"]
+            for row in made.material.declared_properties or []
+        }
+        assert declared["인장강도"] == 520e6  # 등급은 나빠도 하한 줄(230)이 아니다
+
 
 class Test상온이_아닌_대표값과_정의의_단위:
     """2026-11-15 결정 — 순위는 등급이 온도보다 앞이다(바꾸지 않는다). 그래서 상온이 아닌 값이

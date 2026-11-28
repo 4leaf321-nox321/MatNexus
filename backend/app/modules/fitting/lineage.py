@@ -27,6 +27,7 @@ from sqlalchemy.orm import Session
 from app.modules.fitting.models import PropertyCard
 from app.modules.materials.models import Material
 from app.modules.tests.models import TestRun
+from matcore.export import dyna_base
 
 #: 덱 머리에 적는 근거 시험 코드의 최대 수 — 넘으면 「외 n건」.
 HEADER_RUNS = 12
@@ -119,16 +120,13 @@ class Found:
 
 
 def _mid_of(lines: list[str], start: int) -> int | None:
-    """`*MAT…` 다음의 첫 자료 줄의 첫 칸. `_TITLE` 이면 그다음 줄."""
+    """`*MAT…` 다음의 첫 자료 줄의 첫 칸. `_TITLE` 이면 제목 줄(비어 있어도 한 줄) 다음."""
     titled = lines[start].split()[0].upper().rstrip("+-").endswith("_TITLE")
-    seen = 0
-    for line in lines[start + 1 :]:
+    begin = dyna_base.after_title(lines, start + 1) if titled else start + 1
+    for line in lines[begin:]:
         if line.startswith("*"):
             return None
         if line.startswith("$") or not line.strip():
-            continue
-        seen += 1
-        if titled and seen == 1:
             continue
         head = line.split(",")[0] if "," in line else line[:10]
         try:

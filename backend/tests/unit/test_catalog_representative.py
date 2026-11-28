@@ -54,6 +54,15 @@ class Test순위:
         assert marks[solid.id].representative, "등급이 좋아도 용융이면 진다"
         assert marks[molten.id].separated_by == "상태"
 
+    def test_고체의_범위_끝이_용융_대표값을_이긴다(self) -> None:
+        """2026-11-28 전반 점검: 범위의 끝 칸(ADR 0094)이 상태 칸 앞이라, 용융 typical 과 고체
+        「7.3 to 7.4」 의 하한이 있으면 용융 값이 대표가 됐다."""
+        molten = Value("k", 1, conditions={"state": "molten"}, mt_id=1)
+        solid_lower = Value("k", 1, conditions={"bound": "lower"}, mt_id=2)
+        marks = annotate([molten, solid_lower])
+        assert marks[solid_lower.id].representative
+        assert marks[molten.id].separated_by == "상태"
+
     def test_후보가_하나면_그냥_대표다(self) -> None:
         only = Value("k", 4)
         marks = annotate([only])

@@ -110,6 +110,21 @@ def _data_lines(lines: list[str], start: int) -> list[str]:
     return out
 
 
+def after_title(lines: list[str], start: int) -> int:
+    """`*MAT…_TITLE` 의 **제목 줄 다음** 자리 — 제목은 비어 있어도 한 줄이다(주석만 건너뛴다).
+
+    전에는 빈 줄을 건너뛴 자료 줄의 첫 줄을 제목으로 버려, 제목이 비면 실제 첫 카드(MID 줄)를
+    버리고 둘째 카드의 칸을 MID · ro · e 로 읽었다(2026-11-28 전반 점검)."""
+    for offset in range(start, len(lines)):
+        line = lines[offset]
+        if line.startswith("*"):
+            return offset
+        if line.startswith("$"):
+            continue
+        return offset + 1
+    return len(lines)
+
+
 def read(text: str) -> BaseDeck:
     """덱 글자 → MID 마다 ro · e · pr. 같은 MID 가 두 번이면 뒤엣것(솔버가 그것으로 덮는다)."""
     lines = text.splitlines()
@@ -127,9 +142,7 @@ def read(text: str) -> BaseDeck:
         keyword = raw.rstrip("+-")
         titled = keyword.endswith("_TITLE")
         base = keyword.removesuffix("_TITLE")
-        data = _data_lines(lines, index + 1)
-        if titled:
-            data = data[1:]
+        data = _data_lines(lines, after_title(lines, index + 1) if titled else index + 1)
         if not data:
             continue
         cells = _fields(data[0], width)
@@ -166,6 +179,21 @@ _KEPT_META: dict[str, tuple[str, str, str]] = {
 #: 덱 머리의 값 출처 줄 — 카드(「탄성계수: 이 시험들에서 잰 값」) · 문헌(「포아송비 = 3.0E-01 —
 #: …」). 지킨 값의 출처는 받은 덱이라, 이 줄이 남으면 덱이 거짓 출처를 말한다.
 _SOURCE_LINE = re.compile(r"^(탄성계수|영률|푸아송비|포아송비|밀도)\s*[:=]")
+#: 출처 줄의 이름 → 덱 칸. **지킨 칸의 줄만** 뺀다(2026-11-28 전반 점검) — 전에는 ro 하나만
+#: 지켜도 탄성계수 · 푸아송비 줄까지 지워, MatNexus 가 실은 E · ν 의 출처가 덱에서 사라졌다.
+_SOURCE_FIELD = {
+    "탄성계수": "e",
+    "영률": "e",
+    "푸아송비": "pr",
+    "포아송비": "pr",
+    "밀도": "ro",
+}
+
+
+def _kept_source_line(line: str, kept: dict[str, float]) -> bool:
+    """지킨 칸의 출처 줄인가."""
+    found = _SOURCE_LINE.match(line)
+    return found is not None and _SOURCE_FIELD[found.group(1)] in kept
 
 
 @dataclass(frozen=True)
@@ -198,9 +226,12 @@ def keep(deck: Deck, base: BaseMaterial, system: UnitSystem) -> Kept:
         )
     if not kept:
         return Kept(deck=deck, values={}, notes=tuple(notes))
-    if payload.get("rows"):
-        # 온도별 탄성 표가 있으면 덱 값 하나와 갈린다 — 받은 덱의 값을 지키기로 했으니 표를
-        # 뺀다.
+    if "e" in kept:
+        # 받은 덱의 E 는 그 덱의 값 하나다 — MatNexus 쪽 E 의 측정 온도 표지는 맞지 않는다.
+        values.pop("youngs_modulus_temperature", None)
+    if payload.get("rows") and "e" in kept:
+        # 온도별 탄성 표가 있으면 덱 값 하나와 갈린다 — 받은 덱의 E 를 지키기로 했으니 표를
+        # 뺀다. E 를 못 지켰으면(MatNexus 의 E) 표는 그대로 둔다.
         payload.pop("rows")
         notes.append(
             f"MID {base.mid}: 온도별 탄성 표는 싣지 않았습니다 — 받은 덱의 값 하나로."
@@ -208,7 +239,7 @@ def keep(deck: Deck, base: BaseMaterial, system: UnitSystem) -> Kept:
     payload["values"] = values
     labels = " · ".join(f"{_KEPT_META[name][0]} {number:g}" for name, number in kept.items())
     provenance = [
-        *(line for line in deck.provenance if not _SOURCE_LINE.match(line)),
+        *(line for line in deck.provenance if not _kept_source_line(line, kept)),
         f"받은 덱의 값으로 둠(MID {base.mid} {base.keyword}): {labels} — 이 덱의 단위. "
         "MatNexus 는 곡선 · 그 밖의 값만 실었습니다.",
     ]

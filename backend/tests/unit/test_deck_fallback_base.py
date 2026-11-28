@@ -157,3 +157,39 @@ class Test값_넣기:
         # 온도별 표는 뺀다 — 덱 값 하나와 갈린다.
         assert made.deck.rows("elastic") == []
         assert any("온도별 탄성 표" in one for one in made.notes)
+
+
+class Test전반_점검:
+    """2026-11-28 전반 점검 — 받는 덱 읽기의 경계."""
+
+    def test_빈_제목_줄도_한_줄이다(self) -> None:
+        """빈 제목이면 실제 첫 카드를 버리고 둘째 카드(C P LCSS LCSR)를 MID · ro · e 로
+        읽었다."""
+        text = "*MAT_024_TITLE\n\n7,7.85e-9,210000,0.29,250\n40,8.0,1,2\n*END\n"
+        found = dyna_base.read(text)
+        assert set(found.materials) == {7}
+        assert found.materials[7].values["e"] == 210000.0
+
+    def test_일부만_지키면_그_칸의_출처_줄만_뺀다(self) -> None:
+        """ro 하나만 지켜도 탄성계수 · 푸아송비 출처 줄까지 지우고 온도별 E 표를 뺐다."""
+        deck = Deck(
+            name="M",
+            solver_id=4,
+            blocks={
+                "elastic": {
+                    "values": {
+                        "youngs_modulus": 2.05e11,
+                        "poisson_ratio": 0.29,
+                        "density": 7850.0,
+                    },
+                    "rows": [{"temperature": 300.0, "youngs_modulus": 2.05e11}],
+                }
+            },
+            provenance=("탄성계수: 이 시험들에서 잰 값", "밀도: 재료에 적힌 공칭값"),
+        )
+        base = dyna_base.BaseMaterial(mid=4, keyword="*MAT_ELASTIC", values={"ro": 7.8e-9})
+        made = dyna_base.keep(deck, base, MM_N_TONNE)
+        assert "탄성계수: 이 시험들에서 잰 값" in made.deck.provenance
+        assert "밀도: 재료에 적힌 공칭값" not in made.deck.provenance
+        assert made.deck.rows("elastic") != []  # E 는 MatNexus 의 것 — 온도별 표는 그대로
+        assert not any("온도별 탄성 표" in one for one in made.notes)

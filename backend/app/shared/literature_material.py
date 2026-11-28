@@ -229,16 +229,27 @@ def _consistent(
     uts = si_of(chosen[TENSILE][0])
     if sigy <= uts:
         return None
-    yields = [pair for pair in rows if pair[0].property_key == YIELD]
-    tensiles = [pair for pair in rows if pair[0].property_key == TENSILE]
-    best: tuple[tuple[int, int, int], Any, Any] | None = None
+    # **짝 후보는 대표가 될 수 있는 값만**(2026-11-28 전반 점검). 전에는 행 전부에서 등급 합만
+    # 보아, 원본에서 빠진 값 · 「minimum」 하한 줄 · 538 ℃ 값이 합성 곡선의 항복 · 인장으로
+    # 섰다 — 대표값 순위가 뒤로 보내는 것들이다. 등급이 같으면 상온에 가까운 짝이 앞선다.
+    yields = [pair for pair in rows if pair[0].property_key == YIELD and _pairable(pair[0])]
+    tensiles = [
+        pair for pair in rows if pair[0].property_key == TENSILE and _pairable(pair[0])
+    ]
+    best: tuple[tuple[float, ...], Any, Any] | None = None
     for one in yields:
         for two in tensiles:
             if si_of(one[0]) <= si_of(two[0]):
                 score = (
-                    one[0].quality_tier + two[0].quality_tier,
-                    one[0].quality_tier,
-                    two[0].quality_tier,
+                    float(one[0].quality_tier + two[0].quality_tier),
+                    representative.temperature_distance(
+                        representative.semantic_conditions(one[0].conditions)
+                    )
+                    + representative.temperature_distance(
+                        representative.semantic_conditions(two[0].conditions)
+                    ),
+                    float(one[0].quality_tier),
+                    float(two[0].quality_tier),
                 )
                 if best is None or score < best[0]:
                     best = (score, one, two)
@@ -255,6 +266,17 @@ def _consistent(
         "이라, "
         f"정합한 조합(항복 {si_of(one[0]) / 1e6:.0f} / 인장 "
         f"{si_of(two[0]) / 1e6:.0f} MPa)을 담았습니다."
+    )
+
+
+def _pairable(value: CatalogValue) -> bool:
+    """정합 짝의 후보가 될 수 있나 — 원본에서 빠진 값 · 산점의 점 · 범위의 끝 · 식의 항은
+    아니다."""
+    return not (
+        representative.is_missing(value)
+        or representative.is_scatter(value)
+        or representative.is_term(value)
+        or value_bounds.side(value.conditions)
     )
 
 

@@ -1031,6 +1031,10 @@ async def get_material(ctx: Context, material_id: str) -> dict[str, Any]:
             "value_count": link.get("value_count"),
             "hint": "문헌 값은 catalog 도구로 본다 — quality_tier 를 함께 읽어라",
         }
+    elif isinstance(link, dict) and "error" in link:
+        # 못 읽었다 — 「연결 없음」 이 아니다(2026-11-28 전반 점검: 조용히 빼서 연결이 없는 줄 알았다).
+        # 연결이 없으면 백엔드는 빈 연결로 답한다(404 가 아니다).
+        out["catalog_link_error"] = link["error"]
     return out
 
 
@@ -2006,6 +2010,13 @@ async def spec_gap(
             }
             for one in rows[: max_limit(limit)]
         ],
+        # 백엔드의 이 목록은 보이는 모든 재료를 합친 것이고 재료 id 가 없다 — 재료 하나로 좁혔으면
+        # 그 재료 것처럼 주지 않는다(2026-11-28 전반 점검).
+        **(
+            {"unmatched_items_scope": "보이는 모든 재료 — 이 재료만의 목록이 아니다"}
+            if material_id
+            else {}
+        ),
         "unmatched_items": got.get("unmatched_items") or [],
         "note": "gap_ratio 가 크면 선언·시험·단위 셋 중 어느 쪽인지 사람이 본다. "
         "unmatched 는 없는 게 아니라 안 이어진 것이다.",
@@ -2188,6 +2199,9 @@ async def get_specimen(ctx: Context, specimen_id: str) -> dict[str, Any]:
             brief["area_problem"] = sizes["area_problem"]
         if sizes.get("cross_section_label"):
             brief["cross_section"] = sizes["cross_section_label"]
+    elif isinstance(sizes, dict):
+        # 치수를 못 읽었다 — 단면적 칸이 말없이 사라지면 「단면적이 없다」 로 읽힌다(2026-11-28).
+        brief["dimensions_error"] = sizes["error"]
     return {
         **brief,
         "sample": {"id": got.get("sample_id"), "name": got.get("sample_name")},
@@ -6140,6 +6154,9 @@ async def compare_catalog_materials(
                     "value": value if value is not None else cell.get("value_text"),
                     "quality_tier": cell.get("quality_tier"),
                     "n_candidates": cell.get("n_candidates"),
+                    # 대표값이 재료마다 다른 온도일 수 있다 — 「A 가 B 보다 크다」 가 온도 차이일 수
+                    # 있어 조건을 함께 싣는다(2026-11-28 전반 점검).
+                    **({"conditions": cell["conditions"]} if cell.get("conditions") else {}),
                 }
             )
         rows.append(
@@ -7624,14 +7641,24 @@ async def get_master_curves(ctx: Context, test_run_id: str) -> dict[str, Any]:
     curves = await _get(ctx, f"/viscoelastic/runs/{test_run_id}/master-curves")
     if isinstance(curves, dict) and "error" in curves:
         return curves
+    basis = sweeps.get("modulus_basis") if isinstance(sweeps, dict) else None
     out = {
         "test_run_id": test_run_id,
+        # **E 인지 G 인지**(2026-11-28 전반 점검) — 전단으로 잰 시험이면 평형 · 순간 · 완화 계수가 G 다.
+        # E 로 옮기면 약 2(1+ν) 배 틀린다.
+        **({"modulus_basis": basis} if basis else {}),
+        **(
+            {"basis_caveat": "전단 채널(G′)로 잰 시험이다 — 값은 G 다. E 로 쓰려면 2(1+ν)G."}
+            if basis == "G"
+            else {}
+        ),
         "sweeps": sweeps.get("items") if isinstance(sweeps, dict) else [],
         "warnings": sweeps.get("warnings") if isinstance(sweeps, dict) else [],
         "master_curves": [
             {
                 "id": one.get("id"),
                 "is_primary": one.get("is_primary"),
+                "modulus_basis": one.get("modulus_basis"),
                 "reference_temperature_k": one.get("reference_temperature_k"),
                 "method": one.get("method"),
                 "parameters": one.get("parameters"),

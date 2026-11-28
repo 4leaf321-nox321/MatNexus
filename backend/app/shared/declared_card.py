@@ -50,6 +50,9 @@ class Inherited:
 #: 재료 칸 이름 → 그 칸의 열(`materials.column_evidence.FIELDS` 와 같다 — 쓰는 쪽이 그쪽이다).
 _COLUMNS = {"density": "density_si", "poisson_ratio": "poisson_ratio"}
 
+#: 선언 점의 온도를 안 적었거나 대푯값을 고를 때의 상온(K) — `curvedata.ROOM_K` 와 같다.
+ROOM_K = 293.15
+
 
 def column_row(material: Material, field: str) -> dict[str, Any] | None:
     """재료 기본 칸의 근거 줄 — **지금 값의 것일 때만**(2026-11-14, VOC 50).
@@ -142,16 +145,23 @@ def declared(material: Material, item: str) -> Inherited:
     where = str(row.get("source") or "declared")
     reference = str(row.get("reference") or "").strip()
     points = declared_points(row)
-    # **대푯값은 첫 점이다.** 온도를 안 타는 값이면 그것뿐이고, 표라면 가장 낮은
-    # 온도(대개 상온)다 — 표 자체는 블록의 `rows` 로 따로 실린다.
+    # **대푯값은 상온에 가장 가까운 점이다**(2026-11-28 전반 점검). 전에는 첫 점(가장 낮은
+    # 온도)이라 -40 · 23 · 150 ℃ 로 적으면 -40 ℃ 값이 카드의 한 값이 됐고, 합성 곡선은 항목마다
+    # 그렇게 골라 「항복(23 ℃) + 인장강도(-40 ℃)」 처럼 온도가 섞였다. 표 자체는 블록의 `rows`
+    # 로 따로 실린다.
+    chosen = min(
+        points,
+        key=lambda one: abs(float(one.get("temperature_k") or ROOM_K) - ROOM_K),
+    )
     spread = (
         f" (온도 {len(points)}점: "
-        f"{celsius(points[0]['temperature_k'])}~{celsius(points[-1]['temperature_k'])})"
+        f"{celsius(points[0]['temperature_k'])}~{celsius(points[-1]['temperature_k'])} 가운데 "
+        f"{celsius(chosen.get('temperature_k'))} 값)"
         if len(points) > 1
         else ""
     )
     return Inherited(
-        float(points[0]["value_si"]),
+        float(chosen["value_si"]),
         tiers.declared_origin(
             where,
             approved=declared_approval.of(row) is not None,

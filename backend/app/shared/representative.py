@@ -64,8 +64,8 @@ ROOM_BAND_K = 5.0
 _SLOTS = (
     "원본에서 빠짐",
     "산점의 점",
-    "범위의 끝",
     "상태",
+    "범위의 끝",
     "등급",
     "수치",
     "온도",
@@ -217,8 +217,11 @@ def _rank(value: Any) -> tuple[float, ...]:
     return (
         1.0 if is_missing(value) else 0.0,
         1.0 if is_scatter(value) else 0.0,
-        1.0 if value_bounds.side(value.conditions) else 0.0,
+        # **고체가 범위의 끝보다 앞선다**(2026-11-28 전반 점검). 범위의 끝을 뒤로 보내는 칸(ADR
+        # 0094)을 상태 칸 앞에 두어, 용융 typical 값과 고체 「7.3 to 7.4」 가 있으면 용융 값이
+        # 대표가 됐다 — 순위 ① 의 「solder 용융 물성이 대표가 되면 안 된다」 를 깼다.
         1.0 if any(word in state for word in _NOT_SOLID) else 0.0,
+        1.0 if value_bounds.side(value.conditions) else 0.0,
         float(value.quality_tier),
         0.0 if value.value_num is not None else 1.0,
         _temperature_distance(conditions),

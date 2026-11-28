@@ -152,3 +152,26 @@ class Test만들기:
         ).json()
         assert "table" not in card["blocks"]
         assert "synthetic_plastic" not in card["source"]
+
+
+class Test온도가_여럿인_선언값:
+    def test_합성_입력은_상온에_가장_가까운_점을_쓴다(self, db: Session) -> None:
+        """2026-11-28 전반 점검: 항목마다 첫 점(가장 낮은 온도)을 써, -40 · 23 · 150 ℃ 로 적은
+        인장강도의 -40 ℃ 값과 23 ℃ 항복이 한 합성 곡선에 섞였다."""
+        from app.shared import declared_card
+
+        material = make_material(db)
+        rows = [dict(one) for one in material.declared_properties]
+        for row in rows:
+            if row["item"] == "인장강도":
+                row["points"] = [
+                    {"temperature_k": 233.15, "value_si": 600e6},
+                    {"temperature_k": 296.15, "value_si": 450e6},
+                    {"temperature_k": 423.15, "value_si": 380e6},
+                ]
+        material.declared_properties = rows
+        db.commit()
+
+        found = declared_card.declared(material, "인장강도")
+        assert found.value == 450e6
+        assert found.detail is not None and "23" in found.detail and "값" in found.detail
