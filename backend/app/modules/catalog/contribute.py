@@ -54,7 +54,7 @@ from app.modules.catalog.schemas import (
     CatalogValueCreate,
 )
 from app.shared import dependents, permissions
-from app.shared.errors import AppError, Forbidden, NotFound
+from app.shared.errors import AppError, Conflict, Forbidden, NotFound
 from app.shared.text import clean, compare_key
 from matcore import units
 
@@ -827,10 +827,27 @@ def delete_value(db: Session, value_id: uuid.UUID, user: User) -> None:
             status=422,
         )
     require_contributor(row.created_by_id, user)
+    _refuse_if_adopted(db, {str(row.id)}, "이 값")
     source_id = row.source_id
     db.delete(row)
     db.flush()
     _drop_orphan_source(db, source_id)
+
+
+def _refuse_if_adopted(db: Session, value_ids: set[str], what: str) -> None:
+    """**사내가 받아 간 값이면 지우지 않는다**(2026-11-28 전반 점검) — 반입 묶음 삭제와 같은
+    규칙 (`batches.adopted_by`, `MNX-CATALOG-0079`). 넣은 사람이면 누구나 쓰는 한 건 · 한 벌
+    삭제는 이 검사 없이 지워, 선언 물성의 근거(`value_ids`)가 없는 값을 가리켰다."""
+    from app.modules.catalog.batches import adopted_by  # batches 가 이 모듈을 부른다
+
+    holders = adopted_by(db, value_ids)
+    if holders:
+        raise Conflict(
+            "MNX-CATALOG-0082",
+            f"사내 재료 · 시료 {len(holders)}곳이 {what}을 선언 물성으로 받아 갔습니다 — "
+            f"그 선언 물성을 먼저 고치세요: {', '.join(holders[:10])}",
+            details={"holders": holders[:50]},
+        )
 
 
 def _drop_orphan_source(db: Session, source_id: uuid.UUID | None) -> None:
@@ -1246,6 +1263,16 @@ def delete_series(db: Session, series_id: uuid.UUID, user: User) -> CatalogSerie
     if series is None:
         raise NotFound("MNX-CATALOG-0071", "없는 묶음입니다.")
     require_contributor(series.created_by_id, user)
+    _refuse_if_adopted(
+        db,
+        {
+            str(one)
+            for one in db.scalars(
+                select(CatalogValue.id).where(CatalogValue.series_id == series.id)
+            )
+        },
+        "이 벌의 값",
+    )
     source_id = series.source_id
     db.execute(delete(CatalogValue).where(CatalogValue.series_id == series.id))
     db.delete(series)

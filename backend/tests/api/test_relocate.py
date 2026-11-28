@@ -306,6 +306,58 @@ class Test계획과_옮기기:
         # 있던 시료 다음 번호를 받는다.
         assert sample is not None and sample.record_name == "SECC_MDOI_1.2__02"
 
+    def test_합칠_재료를_고칠_수_없으면_막는다(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        db: Session,
+        workspace: Workspace,
+    ) -> None:
+        """2026-11-28 전반 점검: 같은 부서에 그 이름의 재료가 있으면 그리로 합치는데, 그 재료를
+        고칠 수 있는지는 안 봤다 — 남의 재료에 내 시료 · 시험이 들어갔다(시료 이동은
+        막는다)."""
+        from app.modules.accounts.models import User
+        from app.modules.auth import security
+
+        material, _, _, second, lone = _setup(client, admin_headers)
+        _material(client, admin_headers, spec_thickness=1.2)  # 관리자의 재료 — 남의 것
+        mine = User(
+            email="relocator",
+            password_hash=security.hash_password("member-password-1"),
+            display_name="옮기는 사람",
+            status="active",
+            home_workspace_id=workspace.id,
+        )
+        db.add(mine)
+        db.flush()
+        for row in (
+            db.get(Material, uuid.UUID(material["id"])),
+            db.get(Sample, uuid.UUID(second["id"])),
+            db.get(Specimen, uuid.UUID(lone["id"])),
+        ):
+            assert row is not None
+            row.registered_by_id = mine.id
+        db.commit()
+        token = client.post(
+            "/api/auth/login", json={"email": "relocator", "password": "member-password-1"}
+        ).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        plan = client.post(
+            "/api/specimens/relocate-plan", json=_ask([lone["id"]]), headers=headers
+        ).json()
+        assert plan["specimens"] == 0
+        assert any(
+            "받을 재료(SECC_MDOI_1.2)를 고칠 수 없습니다" in one for one in plan["blocked"]
+        )
+        refused = client.post(
+            "/api/specimens/relocate", json=_ask([lone["id"]]), headers=headers
+        )
+        assert refused.status_code == 422, refused.text
+        db.expire_all()
+        kept = db.get(Specimen, uuid.UUID(lone["id"]))
+        assert kept is not None and kept.sample_id == uuid.UUID(second["id"])
+
     def test_이미_그_두께면_막고_이유를_준다(
         self, client: TestClient, admin_headers: dict[str, str]
     ) -> None:

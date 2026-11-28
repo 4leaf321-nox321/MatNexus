@@ -781,9 +781,12 @@ def delete_attachment(
     if not _can_attach(item, user):
         raise Forbidden("MNX-VOC-0011", "자기가 낸 건의 파일만 뗄 수 있습니다.")
     row = _attachment(db, item, attachment_id)
-    filestore.delete_dir(f"voc/{item.id}/{row.id}")
+    folder = f"voc/{item.id}/{row.id}"
     db.delete(row)
     db.commit()
+    # **파일은 커밋한 뒤에 지운다**(2026-11-28 전반 점검) — 먼저 지우고 커밋이 실패하면 첨부
+    # 행은 남는데 파일은 없었다. 휴지통 영구 삭제가 2묶음(11-15)에 고친 것과 같은 꼴이다.
+    filestore.delete_dir(folder)
     return _detail(db, item, user)
 
 

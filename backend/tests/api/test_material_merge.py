@@ -274,3 +274,61 @@ class Test합치기:
         refused = _ask(client, headers, setup["source"]["id"], setup["target"]["id"], "merge")
         assert refused.status_code == 403, refused.text
         assert refused.json()["error"]["code"] == "MNX-MATERIALS-0072"
+
+
+class Test전반_점검:
+    def test_남의_카드가_있으면_두_재료를_고칠_수_있어도_막는다(
+        self,
+        client: TestClient,
+        db: Session,
+        workspace: Workspace,
+        setup: dict[str, Any],
+    ) -> None:
+        """2026-11-28 전반 점검: 판정이 두 재료와 살아 있는 시료 · 시편에만 걸려, 두 재료의
+        등록자이기만 하면 남의 카드 · 묶음 결과 · 휴지통의 남의 시료가 판정 없이 다른 재료로
+        갔다."""
+        from app.modules.fitting.models import PropertyCard
+        from app.modules.materials.models import Sample, Specimen
+
+        user = User(
+            email="merge-owner",
+            password_hash=security.hash_password("member-password-1"),
+            display_name="두 재료의 등록자",
+            status="active",
+            home_workspace_id=workspace.id,
+        )
+        db.add(user)
+        db.flush()
+        rows: list[Any] = [
+            db.get(Material, uuid.UUID(setup["source"]["id"])),
+            db.get(Material, uuid.UUID(setup["target"]["id"])),
+        ]
+        for sample_id in setup["samples"]:
+            rows.append(db.get(Sample, uuid.UUID(sample_id)))
+        rows.extend(
+            db.scalars(
+                select(Specimen).where(
+                    Specimen.sample_id.in_([uuid.UUID(one) for one in setup["samples"]])
+                )
+            )
+        )
+        for row in rows:
+            assert row is not None
+            row.registered_by_id = user.id
+        card = db.get(PropertyCard, uuid.UUID(setup["card_id"]))
+        assert card is not None and card.created_by_id != user.id  # 카드는 관리자의 것
+        db.commit()
+        token = client.post(
+            "/api/auth/login", json={"email": "merge-owner", "password": "member-password-1"}
+        ).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+
+        plan = _ask(
+            client, headers, setup["source"]["id"], setup["target"]["id"], "merge-plan"
+        ).json()
+        assert any("고칠 수 없는 카드 · 묶음 결과" in one for one in plan["blocked"])
+        refused = _ask(client, headers, setup["source"]["id"], setup["target"]["id"], "merge")
+        assert refused.status_code in (403, 409, 422), refused.text
+        db.expire_all()
+        kept = db.get(PropertyCard, uuid.UUID(setup["card_id"]))
+        assert kept is not None and str(kept.material_id) == setup["source"]["id"]

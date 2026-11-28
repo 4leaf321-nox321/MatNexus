@@ -422,6 +422,40 @@ class Test부서삭제:
         assert response.status_code == 409
         assert "재료" in response.json()["error"]["message"]
 
+    def test_의뢰가_있으면_함께_지우지_않고_거절한다(
+        self, client: TestClient, admin_headers: dict[str, str], db: Session
+    ) -> None:
+        """2026-11-28 전반 점검: 의뢰의 두 부서 칸이 CASCADE 라 「막는 참조」 로 안 세어,
+        의뢰만 내던 부서를 지우면 그 부서의 의뢰 · 받은 쪽의 절차 기록까지 사라졌다."""
+        from app.modules.commissions.models import Commission
+
+        for slug, name in (("cae", "해석팀"), ("lab", "시험실")):
+            client.post(
+                "/api/workspaces", json={"slug": slug, "name": name}, headers=admin_headers
+            )
+        spaces = {
+            one.slug: one
+            for one in db.scalars(select(Workspace).where(Workspace.slug.in_(["cae", "lab"])))
+        }
+        db.add(
+            Commission(
+                title="인장 측정 부탁",
+                purpose="덱 검증",
+                requester_workspace_id=spaces["cae"].id,
+                lab_workspace_id=spaces["lab"].id,
+            )
+        )
+        db.commit()
+
+        references = client.get("/api/workspaces/cae/references", headers=admin_headers).json()
+        found = [row for row in references if row["table"] == "commissions"]
+        assert found and found[0]["blocks_delete"] is True
+        assert found[0]["label"] == "측정 의뢰"
+        response = client.delete("/api/workspaces/cae", headers=admin_headers)
+        assert response.status_code == 409, response.text
+        assert "측정 의뢰" in response.json()["error"]["message"]
+        assert db.scalar(select(Commission).where(Commission.title == "인장 측정 부탁"))
+
     def test_끌어_놓은_자리에_들어간다(
         self, client: TestClient, admin_headers: dict[str, str]
     ) -> None:

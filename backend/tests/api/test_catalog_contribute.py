@@ -746,3 +746,42 @@ class Test옮기기:
             f"/api/catalog/properties/{new}/migrate", json={}, headers=admin_headers
         )
         assert wrong.status_code == 422 and "차원" in wrong.json()["error"]["message"]
+
+
+class Test받아_간_값은_못_지운다:
+    def test_사내가_받아_간_값은_한_건도_못_지운다(
+        self,
+        client: TestClient,
+        db: Session,
+        admin_headers: dict[str, str],
+        imported: CatalogMaterial,
+    ) -> None:
+        """2026-11-28 전반 점검: 반입 묶음 삭제는 받아 간 값을 막는데, 넣은 사람이면 누구나
+        쓰는 한 건 삭제는 그대로 지워 선언 물성의 근거가 없는 값을 가리켰다."""
+        from app.modules.materials.models import Material
+
+        made = make_value(client, admin_headers, str(imported.id)).json()["value"]
+        mine = Material(
+            record_name="받아 간 사내 재료", family="Metal", category="Steel", grade="SPCC"
+        )
+        mine.declared_properties = [
+            {
+                "item": "항복강도",
+                "catalog": {"value_ids": [made["id"]], "tier": 2},
+                "points": [],
+            }
+        ]
+        db.add(mine)
+        db.commit()
+
+        refused = client.delete(f"/api/catalog/values/{made['id']}", headers=admin_headers)
+        assert refused.status_code == 409, refused.text
+        assert refused.json()["error"]["code"] == "MNX-CATALOG-0082"
+        assert "받아 간 사내 재료" in refused.json()["error"]["message"]
+        db.expire_all()
+        assert db.get(CatalogValue, uuid.UUID(made["id"])) is not None
+
+        mine.declared_properties = []
+        db.commit()
+        done = client.delete(f"/api/catalog/values/{made['id']}", headers=admin_headers)
+        assert done.status_code == 204, done.text

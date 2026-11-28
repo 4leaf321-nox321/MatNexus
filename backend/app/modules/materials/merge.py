@@ -163,14 +163,43 @@ def make_plan(
             )
         )
     )
-    locked_rows = [one.record_name for one in alive if not editor.allows(one)] + [
-        one.record_name for one in specimens if not editor.allows(one)
-    ]
+    # **옮기는 것은 모두 고칠 수 있어야 한다**(2026-11-28 전반 점검). 판정이 두 재료와 살아
+    # 있는 시료 · 시편에만 걸려, 두 재료의 등록자이기만 하면 휴지통의 남의 시료 · 자료 관리자가
+    # 확정한 남의 카드 · 묶음 결과가 판정 없이 다른 재료로 갔다(BOM 덱의 카드 선택 · 카드
+    # 계보가 바뀐다). 카드 · 묶음도 제 등록자가 있다(`permissions.Owned`). 자료 관리자는 다
+    # 고칠 수 있어 합칠 수 있다.
+    cards = list(
+        db.scalars(
+            select(PropertyCard)
+            .where(PropertyCard.material_id == source.id)
+            .order_by(PropertyCard.created_at)
+        )
+    )
+    groups = list(db.scalars(select(GroupResult).where(GroupResult.material_id == source.id)))
+    locked_rows = (
+        [one.record_name for one in alive if not editor.allows(one)]
+        + [one.record_name for one in specimens if not editor.allows(one)]
+        + [
+            f"{one.record_name}(휴지통)"
+            for one in samples
+            if one.deleted_at is not None and not editor.allows(one)
+        ]
+    )
     if locked_rows:
         blocked.append(
             "고칠 수 없는 시료 · 시편이 있어 합칠 수 없습니다: "
             + ", ".join(locked_rows[:3])
             + (f" 외 {len(locked_rows) - 3}건" if len(locked_rows) > 3 else "")
+        )
+    locked_results = [
+        f"카드 {one.code or one.label}" for one in cards if not editor.allows(one)
+    ] + [f"묶음 결과 {one.plugin_id}" for one in groups if not editor.allows(one)]
+    if locked_results:
+        blocked.append(
+            "고칠 수 없는 카드 · 묶음 결과가 있어 합칠 수 없습니다 — 그 등록자나 "
+            "자료 관리자에게 맡기세요: "
+            + ", ".join(locked_results[:3])
+            + (f" 외 {len(locked_results) - 3}건" if len(locked_results) > 3 else "")
         )
     runs = (
         list(
@@ -191,16 +220,8 @@ def make_plan(
         samples=samples,
         specimens=len(specimens),
         test_runs=len(runs),
-        cards=list(
-            db.scalars(
-                select(PropertyCard)
-                .where(PropertyCard.material_id == source.id)
-                .order_by(PropertyCard.created_at)
-            )
-        ),
-        groups=list(
-            db.scalars(select(GroupResult).where(GroupResult.material_id == source.id))
-        ),
+        cards=cards,
+        groups=groups,
         ensembles=list(
             db.scalars(select(EnsembleResult).where(EnsembleResult.material_id == source.id))
         ),

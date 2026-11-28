@@ -187,6 +187,17 @@ def make_plan(
                 f"({source.record_name})에 있습니다"
             )
             continue
+        if target.existing is not None and not editor.allows(target.existing):
+            # **받는 재료도 고칠 수 있어야 한다**(2026-11-28 전반 점검) — 같은 부서에 그 이름의
+            # 재료가 이미 있으면 그리로 합치는데, 그 재료를 고칠 수 있는지는 안 봤다. 남의
+            # 재료에 내 시료 · 시험이 들어가 통계 표본이 바뀌고 이름이 다시 지어졌다. 시료 이동
+            # (`make_sample_plan`)과 같은 규칙이다.
+            locked = permissions.locked(db, target.existing, code="MNX-MATERIALS-0067")
+            blocked.append(
+                f"{specimen.record_name} — 받을 재료({target.name})를 고칠 수 없습니다 — "
+                f"{locked.message}"
+            )
+            continue
         target.moves.append(Move(specimen=specimen, sample=sample, source=source))
     # 옮길 것이 없는 원 재료는 뺀다 — 전부 막혔거나 이미 그 두께다.
     targets = {key: one for key, one in targets.items() if one.moves}
