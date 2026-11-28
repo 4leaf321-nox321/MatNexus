@@ -267,3 +267,22 @@ def test_손잡이도_판정을_부른다(module: str, helper: str) -> None:
         f"{module}.{helper} 가 `{HELPERS[(module, helper)]}` 를 안 부른다 — 손잡이가 "
         "제 판정을 적기 시작하면 규칙이 다시 둘이 된다."
     )
+
+
+def test_읽기_전용_토큰이_부르는_POST_는_쓰지_않는_라우트뿐이다() -> None:
+    """읽기 전용 토큰에 연 POST(`shared/auth.READ_ONLY_POSTS`, 2026-11-28)는 이 파일의 「쓰지
+    않는다」 표 안에만 있어야 한다 — 쓰는 라우트를 거기 적으면 읽기 전용 토큰이 자료를
+    고친다."""
+    from app.shared.auth import READ_ONLY_POSTS
+
+    module_of = {
+        key: "app.modules." + ".".join(path.relative_to(APP).with_suffix("").parts)
+        for key, path in FILES.items()
+    }
+    reads = {
+        (module_of[key], name)
+        for (key, name), why in EXEMPT.items()
+        if why.startswith(_읽기) and "되돌린다" not in why
+    }
+    outside = sorted(READ_ONLY_POSTS - reads)
+    assert not outside, outside

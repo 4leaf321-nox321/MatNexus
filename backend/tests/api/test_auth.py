@@ -342,6 +342,38 @@ def test_읽기_전용_토큰은_읽기만_한다(client: TestClient, db: Sessio
     )
 
 
+def test_읽기_전용_토큰도_쓰지_않는_POST_는_부른다(client: TestClient, db: Session) -> None:
+    """2026-11-28 전반 점검: HWAX 포털(읽기 전용 위임 토큰)로 붙으면 몸이 길어 POST 로 가는
+    읽기 · 미리보기(덱 점검 · 덱 계보 · BOM 덱 미리보기)까지 「읽기 전용 토큰입니다」 로
+    막혔다. 쓰지 않는 POST(`READ_ONLY_POSTS`)만 열고, 같은 모듈의 쓰는 POST 는 그대로
+    막는다."""
+    make_user(db)
+    auth = {"Authorization": f"Bearer {login(client).json()['access_token']}"}
+    created = client.post(
+        "/api/auth/tokens", json={"name": "포털", "read_only": True}, headers=auth
+    ).json()
+    reader = {"Authorization": f"Bearer {created['token']}"}
+
+    lineage = client.post(
+        "/api/fitting/decks/lineage", json={"deck": "*KEYWORD\n*END\n"}, headers=reader
+    )
+    assert lineage.status_code != 403, lineage.text
+    preview = client.post(
+        "/api/materials/preview-name",
+        json={"grade": "SPCC", "spec_thickness": 1.0, "spec_thickness_unit": "mm"},
+        headers=reader,
+    )
+    assert preview.status_code == 200, preview.text
+
+    made = client.post(
+        "/api/materials",
+        json={"family": "Metal", "category": "Steel", "grade": "SPCC"},
+        headers=reader,
+    )
+    assert made.status_code == 403, made.text
+    assert made.json()["error"]["code"] == "MNX-AUTH-0104"
+
+
 def test_짧은_비밀번호도_받는다(client: TestClient, db: Session) -> None:
     """길이 하한을 두지 않는다.
 

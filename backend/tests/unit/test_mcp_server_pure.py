@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import ast
+import os
 import re
 from pathlib import Path
 from typing import Any
@@ -35,6 +36,8 @@ WANTED = (
     "_link_change",
     "DECK_NOTES_MAX",
     "_deck_notes",
+    "_served_locally",
+    "_file_arg",
 )
 
 
@@ -57,7 +60,7 @@ def _load() -> dict[str, Any]:
     future = ast.parse("from __future__ import annotations").body
     module = ast.Module(body=[*future, *picked], type_ignores=[])
     code = compile(module, str(SERVER), "exec", dont_inherit=True)
-    space: dict[str, Any] = {"re": re, "Any": Any}
+    space: dict[str, Any] = {"re": re, "Any": Any, "os": os, "Path": Path}
     exec(code, space)
     return space
 
@@ -222,3 +225,34 @@ def test_받은_덱_알림은_안내를_잘라도_남고_뺀_수를_말한다() 
     assert got["notes_dropped"] == len(notes) - S["DECK_NOTES_MAX"]
     # 적으면 그대로, 뺀 수도 없다.
     assert S["_deck_notes"](["하나"]) == {"notes": ["하나"]}
+
+
+# ── 파일 경로 인자 ──────────────────────────────────────────────────────────────
+
+
+def test_경로_인자는_이_PC_에만_연_서버나_허용_폴더에서만_읽는다(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """2026-11-28 전반 점검: 경로 인자가 허용 폴더 검사 없이 서버 디스크를 읽어, 게이트웨이로
+    밖에 연 서버에서 어떤 파일이 있는지 알려 줬고 UNC 경로면 밖으로 SMB 접속을 했다."""
+    deck = tmp_path / "car.k"
+    deck.write_bytes(b"*KEYWORD\n")
+    for name in ("MATNEXUS_MCP_HOST", "MATNEXUS_MCP_TRANSPORT", "MATNEXUS_MCP_FILE_DIRS"):
+        monkeypatch.delenv(name, raising=False)
+    pick = S["_file_arg"]
+
+    # 이 PC 에만 연 서버 — 그대로 읽는다.
+    assert pick(str(deck), what="덱 파일") == deck.resolve()
+    assert "없습니다" in pick(str(tmp_path / "없는.k"), what="덱 파일")["error"]
+    # UNC 는 늘 거절.
+    assert "UNC" in pick(r"\\host\share\car.k", what="덱 파일")["error"]
+    # 밖에 연 서버 — 허용 폴더가 없으면 거절, 있으면 그 안만.
+    monkeypatch.setenv("MATNEXUS_MCP_HOST", "0.0.0.0")
+    assert "밖에 열려" in pick(str(deck), what="덱 파일")["error"]
+    allowed = tmp_path / "decks"
+    allowed.mkdir()
+    inside = allowed / "door.k"
+    inside.write_bytes(b"*KEYWORD\n")
+    monkeypatch.setenv("MATNEXUS_MCP_FILE_DIRS", str(allowed))
+    assert pick(str(inside), what="덱 파일") == inside.resolve()
+    assert "허용 폴더" in pick(str(deck), what="덱 파일")["error"]

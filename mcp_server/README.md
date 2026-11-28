@@ -37,9 +37,15 @@ $env:MATNEXUS_API_BASE = 'http://127.0.0.1:8010/api'
 | `MATNEXUS_MCP_PORT` | `8012` | 포트 |
 | `MATNEXUS_MCP_ALLOWED_HOSTS` | (없음) | **밖에 열 때 필수** — 쉼표로 구분 |
 | `MATNEXUS_MCP_TRANSPORT` | `streamable-http` | `stdio` 로 바꾸면 개인 연결 |
+| `MATNEXUS_MCP_FILE_DIRS` | (없음) | 파일 경로 인자(`base_deck_path` · `deck_path` · `import_catalog_batch`)로 읽어도 되는 폴더 — 세미콜론으로 구분. `backend\.env` 의 `MCP_FILE_DIRS` 로도 준다 |
 
 **밖에 열 때는 허용 Host 를 반드시 준다.** 안 주면 기동이 거절된다 — 목록 없이
 열면 DNS rebinding 보호가 무의미해지기 때문이다.
+
+**파일 경로 인자는 서버 기계의 경로다**(2026-11-28). 이 PC 에만 연 서버(127.0.0.1 · stdio)는
+그대로 읽지만, 밖에 연 서버는 `MATNEXUS_MCP_FILE_DIRS` 를 적어야 그 폴더 안만 읽는다(안 적으면 거절 —
+글자 인자 `base_deck` · `deck` 로 넘긴다). UNC 경로(`\\host\share`)는 늘 거절한다. 전에는 아무 경로나
+열어 서버에 어떤 파일이 있는지 알려 줬고, UNC 면 서비스 계정이 밖으로 SMB 접속을 했다.
 
 ## 3. 클라이언트 등록
 

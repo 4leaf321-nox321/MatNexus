@@ -62,6 +62,7 @@ def _load_env_defaults() -> None:
         MCP_PORT           → MATNEXUS_MCP_PORT
         MCP_HOST           → MATNEXUS_MCP_HOST
         MCP_ALLOWED_HOSTS  → MATNEXUS_MCP_ALLOWED_HOSTS
+        MCP_FILE_DIRS      → MATNEXUS_MCP_FILE_DIRS   (경로 인자로 읽어도 되는 폴더, 2026-11-28)
     """
     env_file = Path(__file__).resolve().parent.parent / "backend" / ".env"
     if not env_file.exists():
@@ -79,6 +80,7 @@ def _load_env_defaults() -> None:
         ("MCP_PORT", "MATNEXUS_MCP_PORT"),
         ("MCP_HOST", "MATNEXUS_MCP_HOST"),
         ("MCP_ALLOWED_HOSTS", "MATNEXUS_MCP_ALLOWED_HOSTS"),
+        ("MCP_FILE_DIRS", "MATNEXUS_MCP_FILE_DIRS"),
     ):
         if target not in os.environ and values.get(source):
             os.environ[target] = values[source]
@@ -3245,15 +3247,57 @@ MAX_DECK_LINES = 500
 BASE_DECK_MAX = 5_000_000
 
 
+def _served_locally() -> bool:
+    """이 MCP 서버가 **이 PC 에만** 열려 있나 — stdio 이거나 127.0.0.1 · localhost."""
+    if os.environ.get("MATNEXUS_MCP_TRANSPORT", "streamable-http") == "stdio":
+        return True
+    return os.environ.get("MATNEXUS_MCP_HOST", "127.0.0.1") in ("127.0.0.1", "localhost")
+
+
+def _file_arg(path: str, *, what: str) -> Path | dict[str, Any]:
+    """도구의 **파일 경로 인자**를 읽어도 되나 — 되면 그 파일, 안 되면 `{"error": …}`(2026-11-28).
+
+    경로는 MCP 서버가 도는 기계의 것이다. 같은 PC 의 클라이언트(Claude Code)면 사용자 PC 이지만,
+    게이트웨이로 밖에 열면 **서버 디스크**다. 전에는 아무 경로나 열어 「파일이 없습니다 / 덱이 아닙니다」
+    로 서버에 어떤 파일이 있는지 알려 줬고, UNC 경로면 서비스 계정이 밖으로 SMB 접속을 했다.
+
+        UNC(`\\\\host\\share`)          늘 거절
+        MATNEXUS_MCP_FILE_DIRS 를 적었다  그 폴더(세미콜론으로 여럿) 안의 파일만
+        안 적었다                        이 PC 에만 연 서버에서만 — 밖에 열었으면 거절
+    """
+    raw = path.strip()
+    if raw.startswith(("\\\\", "//")):
+        return {"error": f"네트워크 경로(UNC)는 읽지 않습니다: {path}"}
+    file = Path(raw).expanduser().resolve()
+    roots = [
+        Path(one.strip()).expanduser().resolve()
+        for one in os.environ.get("MATNEXUS_MCP_FILE_DIRS", "").split(";")
+        if one.strip()
+    ]
+    if roots:
+        if not any(file.is_relative_to(root) for root in roots):
+            return {
+                "error": f"{what}은 허용 폴더(MATNEXUS_MCP_FILE_DIRS) 안의 파일만 읽습니다: {path}"
+            }
+    elif not _served_locally():
+        return {
+            "error": f"이 MCP 서버는 밖에 열려 있어 {what} 경로를 받지 않습니다 — 글자로 넘기거나, "
+            "서버의 MATNEXUS_MCP_FILE_DIRS 에 읽어도 되는 폴더를 적으세요."
+        }
+    if not file.is_file():
+        return {"error": f"{what}이 없습니다: {path}"}
+    return file
+
+
 def _material_cards(path: str) -> str | dict[str, Any]:
     """받는 쪽 LS-DYNA 덱 파일에서 **재료 카드(`*MAT…`)만** 뽑는다 — 차 한 대 덱은 수백 MB 다.
 
     칸을 읽지는 않는다(그것은 백엔드 `dyna_base` 하나다). `*KEYWORD` 줄은 남긴다 — `LONG=Y` 면 칸
     폭이 다르다.
     """
-    file = Path(path).expanduser()
-    if not file.is_file():
-        return {"error": f"덱 파일이 없습니다: {path}"}
+    file = _file_arg(path, what="덱 파일")
+    if isinstance(file, dict):
+        return file
     kept: list[str] = []
     inside = False
     size = 0
@@ -6018,8 +6062,10 @@ async def import_catalog_batch(ctx: Context, path: str, dry_run: bool = True) ->
     전부 되거나 전부 안 되고, 같은 외부 키 · 내용은 그대로 둔다(다시 불러도 안전). 기본은
     미리보기 — `problems` 가 비면 `dry_run=False`. 값을 낱개로 수백 번 넣지 않는다.
     """
-    file = Path(path).expanduser()
-    if file.suffix.lower() != ".json" or not file.is_file():
+    file = _file_arg(path, what="묶음 파일")
+    if isinstance(file, dict):
+        return file
+    if file.suffix.lower() != ".json":
         return {"error": f"묶음 파일(.json)이 아닙니다: {path}"}
     if file.stat().st_size > BATCH_FILE_MAX:
         return {"error": "묶음 파일이 20 MB 를 넘습니다 — 묶음을 나누세요."}
@@ -7443,16 +7489,24 @@ async def card_lineage(
         return await _get(ctx, f"/fitting/cards/{resolved}/lineage")
     text = deck
     if deck_path:
-        file = Path(deck_path).expanduser()
-        if not file.is_file():
-            return {"error": f"덱 파일이 없습니다: {deck_path}"}
-        text = file.read_text(encoding="utf-8", errors="replace")
+        file = _file_arg(deck_path, what="덱 파일")
+        if isinstance(file, dict):
+            return file
+        # **상한까지만 읽는다**(2026-11-28) — 전에는 파일 전체(차 한 대 덱은 수백 MB)를 읽은 뒤 잘랐다.
+        with file.open(encoding="utf-8", errors="replace") as handle:
+            text = handle.read(BASE_DECK_MAX + 1)
     if not text:
         return {"error": "card_id 나 deck · deck_path 중 하나를 주세요."}
     body: dict[str, Any] = {"deck": text[:BASE_DECK_MAX]}
     if mid is not None:
         body["mid"] = mid
-    return await _send(ctx, "POST", "/fitting/decks/lineage", body)
+    got = await _send(ctx, "POST", "/fitting/decks/lineage", body)
+    if len(text) > BASE_DECK_MAX and isinstance(got, dict) and "error" not in got:
+        # 잘랐다는 것을 말한다 — 말없이 자르면 뒤쪽 *MAT 는 「계보 없음」 으로 읽힌다.
+        got["truncated"] = (
+            f"덱이 {BASE_DECK_MAX:,}자를 넘어 앞부분만 보았다 — 그 뒤의 *MAT 는 이 답에 없다."
+        )
+    return got
 
 
 @mcp.tool()
@@ -8806,7 +8860,7 @@ async def run_processing(
     steps: list[dict[str, Any]] | None = None,
     recipe_key: str | None = None,
     source_curve_key: str | None = None,
-    save: bool = False,
+    dry_run: bool = True,
     retry: bool = False,
     x: str | None = None,
     y: str | None = None,
@@ -8814,8 +8868,8 @@ async def run_processing(
 ) -> dict[str, Any]:
     """시험 곡선에 처리를 돌린다. **기본은 저장하지 않는 미리보기다.**
 
-    `steps` 를 직접 주거나 `recipe_key` 로 저장된 레시피를 쓴다. 저장하려면
-    `save=True` — 그때도 **채택은 안 한다**(어느 결과를 공식으로 삼을지는 사람이
+    `steps` 를 직접 주거나 `recipe_key` 로 저장된 레시피를 쓴다. 저장하려면 사람에게 보이고
+    확인받은 뒤 `dry_run=False` — 그때도 **채택은 안 한다**(어느 결과를 공식으로 삼을지는 사람이
     정한다, ADR 0007).
 
     ## 인자는 전부 SI 다 — 화면과 다르다
@@ -8850,7 +8904,7 @@ async def run_processing(
     ## 결과를 읽을 때
 
     `problem`(·`failures`)이 있으면 실패한 단계가 있다 — 값만 재는 단계(탄성계수 · 항복강도 ·
-    인장강도)는 건너뛰고 계속, 곡선을 바꾸는 단계는 거기서 멈춘다. `save=True` 면 나온 값을
+    인장강도)는 건너뛰고 계속, 곡선을 바꾸는 단계는 거기서 멈춘다. `dry_run=False` 면 나온 값을
     **부분 결과**로 저장하고 실패가 함께 남는다 — 무엇이 빠졌는지 사람에게 옮겨라. `notes`
     의 경고는 값은 나왔지만 사람이 봐야 한다는 뜻이다.
 
@@ -8913,10 +8967,14 @@ async def run_processing(
             "**사람에게 그 사실을 말하세요.** 첫 시도로 안 된 곡선입니다."
         )
 
-    if not save:
+    # **다른 쓰기 도구처럼 `dry_run`**(2026-11-28 전반 점검) — 전에는 `save=False` 라 「dry_run 을
+    # 받는 도구 = 쓰기」 규칙(확인 안내 · 미리보기 기본 검사)을 빠져나갔다.
+    if dry_run:
         answer["dry_run"] = True
         answer.setdefault(
-            "note", "저장하려면 save=True 로 다시 부르세요. 채택은 사람이 합니다."
+            "note",
+            "저장하려면 사람에게 이 미리보기를 보이고 확인받은 뒤 dry_run=False 로 다시 부르세요. "
+            "채택은 사람이 합니다.",
         )
         return answer
     if answer.get("problem") and not answer.get("scalars"):

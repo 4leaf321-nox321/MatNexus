@@ -35,6 +35,51 @@ _READ_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
 #: 사용 현황에서 조용히 빠진다.
 _READ_ONLY_WRITES = frozenset({"/api/usage/mcp-calls"})
 
+#: 읽기 전용 토큰이 **POST 로도** 부를 수 있는 라우트 — 쓰지 않는 점검 · 미리보기 ·
+#: 계산(2026-11-28 전반 점검). HWAX 포털 게이트웨이(읽기 전용 위임 토큰)로 붙으면
+#: `check_card_deck` · `card_lineage`(덱 글자) · `build_deck` 미리보기처럼 몸이 길어 POST 로
+#: 가는 읽기가 전부 「읽기 전용 토큰입니다」 로 막혔고, 안내서는 「미리보기는 된다」 고 말했다.
+#:
+#: (모듈, 함수)로 적는다 — 경로는 바뀌어도 함수는 그대로다. 무엇을 넣어도 되는지는
+#: `tests/architecture/test_edit_rule_routes.py` 의 「쓰지 않는다」 표가 정본이고, 시험이 이
+#: 목록이 그 표 안에만 있는지 본다. **넣는 코드를 돌리고 되돌리는 미리보기**(문헌 값 · 벌 ·
+#: 재료 넣기)는 넣지 않는다 — 쓰는 코드가 돈다.
+READ_ONLY_POSTS: frozenset[tuple[str, str]] = frozenset(
+    {
+        ("app.modules.catalog.routes", "deck_build"),
+        ("app.modules.catalog.routes", "deck_match"),
+        ("app.modules.fitting.routes", "build_bom_deck"),
+        ("app.modules.fitting.routes", "check_card_deck"),
+        ("app.modules.fitting.routes", "deck_lineage"),
+        ("app.modules.fitting.routes", "derive_unit_system"),
+        ("app.modules.fitting.routes", "export_bundle"),
+        ("app.modules.fitting.routes", "preview"),
+        ("app.modules.fitting.routes", "preview_deck"),
+        ("app.modules.fitting.routes", "preview_dma_temperature_card"),
+        ("app.modules.fitting.routes", "scan_deck"),
+        ("app.modules.tests.formats", "check_profile"),
+        ("app.modules.tests.formats", "preview"),
+        ("app.modules.tests.formats", "try_profile"),
+        ("app.modules.materials.routes", "merge_material_plan"),
+        ("app.modules.materials.routes", "move_samples_plan"),
+        ("app.modules.materials.routes", "preview_name"),
+        ("app.modules.materials.routes", "relocate_plan"),
+        ("app.modules.processing.routes", "overview"),
+        ("app.modules.processing.routes", "preview"),
+        ("app.modules.processing.routes", "result_curves"),
+        ("app.modules.tests.routes", "detect_test_type"),
+        ("app.modules.tests.routes", "preview_summary_import"),
+        ("app.modules.workbench.routes", "bom_alias_lookup"),
+    }
+)
+
+
+def _reads_only(request: Request) -> bool:
+    """이 요청이 맞은 라우트가 **쓰지 않는 POST** 인가(`READ_ONLY_POSTS`)."""
+    endpoint = request.scope.get("endpoint")
+    name = (getattr(endpoint, "__module__", None), getattr(endpoint, "__name__", None))
+    return request.method == "POST" and name in READ_ONLY_POSTS
+
 
 def _bearer(request: Request) -> str | None:
     header = request.headers.get("authorization")
@@ -60,6 +105,7 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
             pat.read_only
             and request.method not in _READ_METHODS
             and request.url.path not in _READ_ONLY_WRITES
+            and not _reads_only(request)
         ):
             raise Forbidden(
                 "MNX-AUTH-0104", "읽기 전용 토큰입니다 — 이 토큰으로는 바꿀 수 없습니다."
