@@ -237,7 +237,10 @@ describe('치수 칸 정의', () => {
     termFields.mockResolvedValue([field('gauge_length', '게이지 길이', true)])
     show(STANDARD)
 
-    await waitFor(() => expect(termFields).toHaveBeenCalled())
+    // **데이터가 화면에 닿은 뒤에 「없다」 를 본다**(2026-11-28 전반 점검) — 호출만 기다리면 응답이
+    // 늦는 머신에서 빈 화면을 보고 틀린 이유로 통과한다.
+    // 남은 칸(분류가 준 게이지 길이)이 그려진 뒤.
+    expect((await screen.findAllByText(/게이지 길이/)).length).toBeGreaterThan(0)
     expect(screen.queryByDisplayValue('직경')).not.toBeInTheDocument()
     expect(screen.queryByLabelText('1번 칸 이름')).not.toBeInTheDocument()
   })

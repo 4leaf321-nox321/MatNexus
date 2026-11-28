@@ -6,7 +6,7 @@
  *   실패도 조용히 삼키지 않는다      「문헌 검색 실패」 한 줄
  */
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -76,6 +76,11 @@ describe('통합 검색', () => {
     materials.mockResolvedValue({ ...PAGE, total: 0, items: [] })
     show('없는재료')
     await waitFor(() => expect(materials).toHaveBeenCalled())
+    // **데이터가 화면에 닿은 뒤에 「없다」 를 본다**(2026-11-28 전반 점검) — 호출만 기다리면 응답이
+    // 늦는 머신에서 빈 화면을 보고 틀린 이유로 통과한다.
+    await act(async () => {
+      await materials.mock.results[0]?.value
+    })
     expect(screen.queryByText(/문헌 물성/)).toBeNull()
   })
 

@@ -27,6 +27,7 @@ import { ErrorNotice } from '@/shared/components/ErrorNotice'
 import { Badge } from '@/shared/components/ui/badge'
 import { Button } from '@/shared/components/ui/button'
 import { Input } from '@/shared/components/ui/input'
+import { canEdit, lockedTitle } from '@/modules/ownership/access'
 
 type MaterialOut = components['schemas']['MaterialOut']
 
@@ -38,6 +39,9 @@ export function LinkedCatalogSection({
   /** 채우기가 재료를 바꿨을 때 — 부모가 재료를 다시 읽는다. */
   onChanged?: () => void
 }) {
+  // **고칠 수 없으면 단추를 끄고 까닭을 말한다**(2026-11-28 전반 점검) — 서버는 막는데(require_edit)
+  // 단추가 서 있어, 남의 자료를 보는 사람이 눌러 보고 403 을 받은 뒤에야 규칙을 알았다.
+  const editable = canEdit(material.access)
   const [link, setLink] = useState<CatalogLink | null>(null)
   const [error, setError] = useState<Error | null>(null)
   const [searching, setSearching] = useState(false)
@@ -124,8 +128,13 @@ export function LinkedCatalogSection({
       .then((next) => {
         if (alive) setDetail(next)
       })
-      .catch(() => {
-        if (alive) setDetail(null)
+      .catch((caught: unknown) => {
+        // 못 읽었으면 말한다 — 전에는 「반영」 이 까닭 없이 꺼져 있기만 했다(2026-11-28).
+        if (!alive) return
+        setDetail(null)
+        setError(
+          caught instanceof Error ? caught : new Error('연결된 문헌 재료를 읽지 못했습니다.')
+        )
       })
     return () => {
       alive = false
@@ -174,13 +183,20 @@ export function LinkedCatalogSection({
             <Button
               size="sm"
               variant="outline"
-              disabled={!detail}
+              disabled={!detail || !editable}
+              title={lockedTitle(material.access)}
               onClick={() => setAdopting(true)}
             >
               <PackagePlus className="size-4" />
               반영
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => void disconnect()}>
+            <Button
+              size="sm"
+              variant="ghost"
+              disabled={!editable}
+              title={lockedTitle(material.access)}
+              onClick={() => void disconnect()}
+            >
               <Link2Off className="size-4" />
               연결 해제
             </Button>
@@ -194,7 +210,13 @@ export function LinkedCatalogSection({
             <span className="text-muted-foreground text-xs">
               아직 문헌 재료와 이어지지 않았습니다.
             </span>
-            <Button size="sm" variant="outline" onClick={() => setSearching(true)}>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={!editable}
+              title={lockedTitle(material.access)}
+              onClick={() => setSearching(true)}
+            >
               <Link2 className="size-4" />
               문헌 재료 연결
             </Button>

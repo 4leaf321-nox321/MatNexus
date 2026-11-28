@@ -106,6 +106,11 @@ import { useResource } from '@/shared/hooks/useResource'
 interface Props {
   testRunId: string
   testTypeKey: string
+  /**
+   * 결과를 저장했다 — **시험 상세의 진행 띠 · 「결과」 배지가 다시 읽는다**(2026-11-28 전반 점검). 전에는
+   * 저장해도 띠가 「처리 단계를 돌려 결과를 저장하세요」 로 남았다.
+   */
+  onSaved?: () => void
   curveKey: string | null
   /** 원본 곡선의 채널 키. 기준 열을 고를 때 쓴다. */
   sourceColumns: string[]
@@ -217,6 +222,7 @@ export function ProcessingPanel({
   sourceChannels = [],
   managedWorkspaces = [],
   materialId = null,
+  onSaved,
 }: Props) {
   const catalog = useResource(() => processingApi.steps(testTypeKey), [testTypeKey])
   const [steps, setSteps] = useState<RecipeStep[]>([])
@@ -452,6 +458,7 @@ export function ProcessingPanel({
       // **저장 확인이 가려지지 않게** — 「불러왔습니다」 같은 앞 안내가 남아 있으면 그것이
       // 저장 확인 자리를 차지해, 저장이 됐는지 몰라 한 번 더 눌렀다(이슈 #2, 같은 결과 둘).
       setNotice(null)
+      onSaved?.()
     } catch (caught) {
       setError(caught instanceof Error ? caught : new Error('저장하지 못했습니다.'))
     } finally {

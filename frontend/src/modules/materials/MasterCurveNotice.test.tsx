@@ -6,7 +6,7 @@
  * 한 번 겪으면 사람은 그 자리를 다시 안 읽는다.
  */
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -74,6 +74,11 @@ describe('조용해야 할 때', () => {
     runs.mockResolvedValue({ items: [dma({ test_type_key: 'tensile' })] })
     show()
     await waitFor(() => expect(runs).toHaveBeenCalled())
+    // **데이터가 화면에 닿은 뒤에 「없다」 를 본다**(2026-11-28 전반 점검) — 호출만 기다리면 응답이
+    // 늦는 머신에서 빈 화면을 보고 틀린 이유로 통과한다.
+    await act(async () => {
+      await runs.mock.results[0]?.value
+    })
     expect(screen.queryByLabelText('마스터커브 현황')).toBeNull()
   })
 
@@ -83,6 +88,11 @@ describe('조용해야 할 때', () => {
     runs.mockResolvedValue({ items: [dma({ temperature_step_count: 1 })] })
     show()
     await waitFor(() => expect(runs).toHaveBeenCalled())
+    // **데이터가 화면에 닿은 뒤에 「없다」 를 본다**(2026-11-28 전반 점검) — 호출만 기다리면 응답이
+    // 늦는 머신에서 빈 화면을 보고 틀린 이유로 통과한다.
+    await act(async () => {
+      await runs.mock.results[0]?.value
+    })
     expect(screen.queryByLabelText('마스터커브 현황')).toBeNull()
   })
 

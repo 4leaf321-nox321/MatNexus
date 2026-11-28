@@ -898,6 +898,7 @@ export default function TestRunDetailPage() {
                   managedWorkspaces={managed}
                   // 「이 단계 그대로 여러 건에」 가 형제를 찾는 데 쓴다.
                   materialId={item.material_id}
+                  onSaved={run.reload}
                 />
               ) : (
                 <p className="text-muted-foreground py-12 text-center text-sm">
@@ -908,12 +909,17 @@ export default function TestRunDetailPage() {
 
             {isViscoelastic && (
               <TabsContent value="viscoelastic">
-                <ViscoelasticPanel testRunId={item.id} materialId={item.material_id ?? undefined} />
+                <ViscoelasticPanel
+                  testRunId={item.id}
+                  materialId={item.material_id ?? undefined}
+                  onChanged={run.reload}
+                  access={item.access}
+                />
               </TabsContent>
             )}
 
             <TabsContent value="results">
-              <ResultsPanel testRunId={item.id} onAdoptChange={run.reload} />
+              <ResultsPanel testRunId={item.id} onAdoptChange={run.reload} access={item.access} />
               {/* **이 시험이 낸 것을 한 자리에서 본다.** 점탄성은 다른 탭에서
                   만들어지고 여기 결과를 안 남기는데, 그 사실을 아무도 안 말해 줘서
                   통째로 건너뛴 채 재료에서 물성이 비었다고 여기는 일이 생겼다.

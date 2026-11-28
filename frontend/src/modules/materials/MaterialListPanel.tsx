@@ -59,6 +59,8 @@ export function MaterialListPanel({ currentId }: { currentId: string | undefined
   const [rows, setRows] = useState<Material[]>([])
   const [total, setTotal] = useState(0)
   const [loading, setLoading] = useState(true)
+  /** 목록을 못 읽었나 — 「찾는 재료가 없습니다」 와 가른다(2026-11-28 전반 점검). */
+  const [failed, setFailed] = useState(false)
 
   useEffect(() => {
     let dropped = false
@@ -71,9 +73,12 @@ export function MaterialListPanel({ currentId }: { currentId: string | undefined
           if (dropped) return
           setRows(page.items)
           setTotal(page.total)
+          setFailed(false)
         })
         .catch(() => {
-          if (!dropped) setRows([])
+          if (dropped) return
+          setRows([])
+          setFailed(true)
         })
         .finally(() => {
           if (!dropped) setLoading(false)
@@ -229,7 +234,10 @@ export function MaterialListPanel({ currentId }: { currentId: string | undefined
             )
           })}
 
-          {!loading && rows.length === 0 && (
+          {!loading && failed && (
+            <p className="text-destructive p-3 text-sm">재료 목록을 읽지 못했습니다.</p>
+          )}
+          {!loading && !failed && rows.length === 0 && (
             <p className="text-muted-foreground p-3 text-sm">찾는 재료가 없습니다.</p>
           )}
 

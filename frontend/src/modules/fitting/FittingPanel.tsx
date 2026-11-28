@@ -98,6 +98,8 @@ const NOTABLE_RMSE = 0.05
 
 interface Props {
   materialId: string
+  /** 묶음 결과를 만들거나 지웠다 — 재료 화면의 물성 표가 다시 읽는다(2026-11-28). */
+  onGroupsChanged?: () => void
 }
 
 interface GroupKey {
@@ -198,7 +200,7 @@ const GROUP_CARD_LABELS: Record<string, string> = {
   'flexural.equivalent': '굽힘 등가 E 카드',
 }
 
-export function FittingPanel({ materialId }: Props) {
+export function FittingPanel({ materialId, onGroupsChanged }: Props) {
   const stats = useResource(() => statisticsApi.forMaterial(materialId), [materialId])
   // **재료 상세는 그 재료의 카드만 본다.** 쪽으로 오지만 한 재료의 카드가
   // 상한을 넘는 일은 없다 — 넘으면 그것 자체가 알아야 할 일이다.
@@ -592,6 +594,7 @@ export function FittingPanel({ materialId }: Props) {
                 setGroupsFor(null)
                 void cards.reload()
               }}
+              onGroupsChanged={onGroupsChanged}
             />
           </DialogContent>
         </Dialog>

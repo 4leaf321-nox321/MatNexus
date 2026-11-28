@@ -39,6 +39,8 @@ import {
   SelectValue,
 } from '@/shared/components/ui/select'
 import { useResource } from '@/shared/hooks/useResource'
+import { canEdit, lockedTitle } from '@/modules/ownership/access'
+import type { EditAccess } from '@/modules/ownership/api'
 
 /** 서버가 낡은 까닭을 싣는 경고 줄의 이름(`shared/result_staleness.LABEL`). */
 const STALE_LABEL = '낡은 결과'
@@ -55,9 +57,14 @@ interface Props {
   testRunId: string
   /** 채택이 바뀌면 요약값 표가 달라진다 — 상위가 다시 읽게 알린다. */
   onAdoptChange?: () => void
+  /** 그 시험을 이 사람이 고칠 수 있나 — 채택 단추를 끌지(시험의 `access`). */
+  access?: EditAccess | null
 }
 
-export function ResultsPanel({ testRunId, onAdoptChange }: Props) {
+export function ResultsPanel({ testRunId, onAdoptChange, access }: Props) {
+  // **고칠 수 없으면 단추를 끄고 까닭을 말한다**(2026-11-28 전반 점검) — 서버는 막는데(require_edit)
+  // 단추가 서 있어, 남의 자료를 보는 사람이 눌러 보고 403 을 받은 뒤에야 규칙을 알았다.
+  const editable = canEdit(access)
   const results = useResource(() => processingApi.results(testRunId), [testRunId])
   const [error, setError] = useState<Error | null>(null)
   const [open, setOpen] = useState<string | null>(null)
@@ -286,7 +293,8 @@ export function ResultsPanel({ testRunId, onAdoptChange }: Props) {
                     <Button
                       size="sm"
                       variant={item.is_adopted ? 'outline' : 'default'}
-                      disabled={busy}
+                      disabled={busy || !editable}
+                      title={lockedTitle(access)}
                       onClick={() => toggle(item)}
                     >
                       {item.is_adopted ? '채택 거두기' : <><Check className="size-3.5" />채택</>}

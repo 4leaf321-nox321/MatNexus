@@ -10,7 +10,8 @@
  * 못 쓰는 표를 고르게 두거나, °C 를 K 자리에 그대로 보내는 것.
  */
 
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
+import { axisLabel } from '@/shared/units'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -115,6 +116,11 @@ describe('장비가 만든 마스터커브 가져오기', () => {
     importableCurves.mockResolvedValue([])
     show()
     await waitFor(() => expect(importableCurves).toHaveBeenCalled())
+    // **데이터가 화면에 닿은 뒤에 「없다」 를 본다**(2026-11-28 전반 점검) — 호출만 기다리면 응답이
+    // 늦는 머신에서 빈 화면을 보고 틀린 이유로 통과한다.
+    await act(async () => {
+      await importableCurves.mock.results[0]?.value
+    })
     expect(screen.queryByLabelText('장비가 만든 마스터커브')).toBeNull()
   })
 
@@ -193,7 +199,7 @@ describe('마스터커브 상세', () => {
     expect(await screen.findByText('이동인자')).toBeInTheDocument()
     expect(screen.getByText(/Prony 계수 적합/)).toBeInTheDocument()
     // 겹치기에 쓴 모델의 계수도 그대로 남는다.
-    expect(screen.getByText(/c1/)).toBeInTheDocument()
+    expect(screen.getByText(/C1 /)).toBeInTheDocument()
   })
 
   it('G′ 로 잰 곡선은 겹칠 스윕이 없어도 축이 G′ 다', async () => {
@@ -202,7 +208,8 @@ describe('마스터커브 상세', () => {
     sweeps.mockRejectedValue(new Error('겹칠 수 있는 온도 스윕이 1개뿐입니다.'))
     masterCurves.mockResolvedValue([{ ...CURVE, modulus_basis: 'G' }])
     show()
-    expect(await screen.findByText('저장 전단 탄성률 G′ (Pa)')).toBeInTheDocument()
+    // 축 단위는 표에서(2026-11-28) — 그림만 Pa 였다.
+    expect(await screen.findByText(axisLabel('저장 전단 탄성률 G′', 'Pa'))).toBeInTheDocument()
   })
 })
 

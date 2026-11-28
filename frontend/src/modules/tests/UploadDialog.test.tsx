@@ -4,7 +4,7 @@
  * 다른 시료의 시편은 고를 수 없다 — 의뢰가 재지도 않은 것을 잰 것으로 적으면 안 된다.
  */
 
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -180,6 +180,11 @@ describe('읽을 형식 (2026-10-20)', () => {
     formats.mockResolvedValue([profile('zwick_a', 'Zwick 기본')])
     await openWith()
     await waitFor(() => expect(formats).toHaveBeenCalled())
+    // **데이터가 화면에 닿은 뒤에 「없다」 를 본다**(2026-11-28 전반 점검) — 호출만 기다리면 응답이
+    // 늦는 머신에서 빈 화면을 보고 틀린 이유로 통과한다.
+    await act(async () => {
+      await formats.mock.results[0]?.value
+    })
     expect(screen.queryByRole('combobox', { name: '읽을 형식' })).not.toBeInTheDocument()
   })
 })

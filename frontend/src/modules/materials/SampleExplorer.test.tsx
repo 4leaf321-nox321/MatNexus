@@ -607,7 +607,9 @@ describe('주소가 가리킨 자리를 연다', () => {
     specimens.mockResolvedValue([specimen('sp1', 'SECC_1.0__01_MD_01', 'MD', 1)])
     show()
 
-    await waitFor(() => expect(specimens).toHaveBeenCalledWith('s1'))
+    // **데이터가 화면에 닿은 뒤에 「없다」 를 본다**(2026-11-28 전반 점검) — 호출만 기다리면 응답이
+    // 늦는 머신에서 빈 화면을 보고 틀린 이유로 통과한다.
+    expect(await screen.findByText('SECC_1.0__01_MD_01')).toBeInTheDocument()
     expect(screen.queryByText(/시험 목록:/)).not.toBeInTheDocument()
   })
 })

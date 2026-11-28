@@ -42,8 +42,17 @@ import {
   TableHeader,
   TableRow,
 } from '@/shared/components/ui/table'
-import { display, formatScalar, fromDisplay } from '@/shared/units'
+import {
+  axisLabel,
+  display,
+  formatScalar,
+  fromDisplay,
+  significant,
+  toDisplay,
+} from '@/shared/units'
 import { useResource } from '@/shared/hooks/useResource'
+import { canEdit } from '@/modules/ownership/access'
+import type { EditAccess } from '@/modules/ownership/api'
 
 /** 맞춘 값이 관측값과 이만큼 벌어지면 눈에 띄게 표시한다(로그 자릿수). */
 const DRIFT_LIMIT = 0.5
@@ -98,12 +107,22 @@ function Step({ n, title, done }: { n: string; title: string; done?: boolean }) 
 export function ViscoelasticPanel({
   testRunId,
   materialId,
+  onChanged,
+  access,
 }: {
   testRunId: string
+  /** 그 시험을 이 사람이 고칠 수 있나 — 대표 단추를 끌지(시험의 `access`). */
+  access?: EditAccess | null
   /** 카드 대화상자가 물려받을 밀도·푸아송비를 물어볼 재료. */
   materialId?: string
+  /**
+   * 마스터커브 · Prony 를 만들거나 지웠다 — **시험 상세의 진행 띠 · 결과 요약이 다시 읽는다**
+   * (2026-11-28 전반 점검). 전에는 만들어도 띠가 「겹치거나 … 가져오세요」 로 남았다.
+   */
+  onChanged?: () => void
 }) {
   const sweeps = useResource(() => viscoelasticApi.sweeps(testRunId), [testRunId])
+  const editable = canEdit(access)
   const [curves, setCurves] = useState<MasterCurve[]>([])
   const [selected, setSelected] = useState<MasterCurve | null>(null)
   const [method, setMethod] = useState<Method>('wlf')
@@ -157,6 +176,7 @@ export function ViscoelasticPanel({
     try {
       await viscoelasticApi.setPrimary(curve.id)
       await reload()
+      onChanged?.()
     } catch (caught) {
       setError(caught instanceof Error ? caught : new Error('대표를 옮기지 못했습니다.'))
     }
@@ -168,6 +188,7 @@ export function ViscoelasticPanel({
     try {
       await viscoelasticApi.unsetPrimary(curve.id)
       await reload()
+      onChanged?.()
     } catch (caught) {
       setError(caught instanceof Error ? caught : new Error('대표를 해제하지 못했습니다.'))
     }
@@ -183,6 +204,7 @@ export function ViscoelasticPanel({
       setRemoving(null)
       setSelected(null)
       await reload()
+      onChanged?.()
     } catch (caught) {
       setRemoving(null)
       setError(caught instanceof Error ? caught : new Error('지우지 못했습니다.'))
@@ -233,6 +255,7 @@ export function ViscoelasticPanel({
         curve_keys: options.map((item) => item.curve_key),
       })
       await reload()
+      onChanged?.()
       // **방금 만든 것을 보여 준다.** 안 그러면 이미 고른 곡선이 그대로 남아,
       // 눌렀는데 버튼 하나 늘어난 것 말고는 아무 일도 안 일어난 것처럼 보인다.
       setSelected(created)
@@ -391,7 +414,8 @@ export function ViscoelasticPanel({
             <p className="text-muted-foreground pl-20 text-xs">
               재료의 <b>글로벌 피팅</b>은 <b>대표</b> 하나를 읽습니다
               {curves.every((one) => !one.is_primary) && ' — 지금 이 시험에는 대표가 없습니다'}.
-              {selected && !selected.is_primary && (
+              {/* 고칠 수 없으면 대표 단추를 안 세운다(2026-11-28) — 서버가 막는 일을 눌러 보고 알지 않게. */}
+              {editable && selected && !selected.is_primary && (
                 <>
                   {' '}
                   <button
@@ -403,7 +427,7 @@ export function ViscoelasticPanel({
                   </button>
                 </>
               )}
-              {selected?.is_primary && (
+              {editable && selected?.is_primary && (
                 <>
                   {' '}
                   <button
@@ -452,6 +476,7 @@ export function ViscoelasticPanel({
         onImported={(made) => {
           void reload()
           setSelected(made)
+          onChanged?.()
         }}
       />
 
@@ -459,6 +484,7 @@ export function ViscoelasticPanel({
         <MasterCurveView
           materialId={materialId}
           curve={selected}
+          onChanged={onChanged}
           // 곡선이 든 판정을 먼저 — 스윕 목록은 겹칠 스윕이 없으면(가져온 마스터커브만) 422 라
           // 그것만 보면 G′ 곡선에도 E′ 축 이름이 붙었다(2026-10-20 검토).
           shear={(selected.modulus_basis ?? sweeps.data?.modulus_basis) === 'G'}
@@ -703,27 +729,50 @@ function manualShifts(
   return shifts
 }
 
+/**
+ * 이동 모델의 계수 한 개 — **단위는 표에서**(2026-11-28 전반 점검). 전에는 `c2 51.6` · `activation_energy_j_per_mol
+ * 210000` 처럼 키와 숫자만 보여 C2 가 K 인지 °C 인지, Ea 가 J/mol 인지 몰랐다. C2 는 온도 「차」 라 오프셋 없이.
+ */
+function parameterText(key: string, value: number): string {
+  if (key === 'c1') return `C1 ${significant(value)}`
+  if (key === 'c2') return `C2 ${formatScalar(value, 'K', 'temperature', true)}`
+  if (key === 'activation_energy_j_per_mol') return `Ea ${formatScalar(value, 'J/mol')}`
+  return `${key} ${significant(value)}`
+}
+
 function MasterCurveView({
   curve,
   materialId,
   shear = false,
+  onChanged,
 }: {
   curve: MasterCurve
   materialId?: string
+  /** Prony 를 맞추거나 지웠다(`ViscoelasticPanel.onChanged`). */
+  onChanged?: () => void
   /** 전단 채널(G′)로 잰 시험 — 축 이름이 G′ 다. 카드에는 E = 2(1+ν)G 로 옮겨 담긴다. */
   shear?: boolean
 }) {
   const points = useResource<MasterCurvePoints>(() => viscoelasticApi.points(curve.id), [curve.id])
   const [fits, setFits] = useState<PronyFit[]>([])
+  /** 목록을 못 읽었나 — 빈 목록(「없다」)과 가른다. */
+  const [fitsFailed, setFitsFailed] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<Error | null>(null)
 
   const reload = useCallback(async () => {
     setFits(await viscoelasticApi.pronyFits(curve.id))
+    setFitsFailed(false)
   }, [curve.id])
 
   useEffect(() => {
-    void reload().catch(() => setFits([]))
+    // **못 읽은 것과 없는 것은 다르다**(2026-11-28 전반 점검) — 실패를 빈 목록으로 두어 「아직 맞춘
+    // 계수가 없습니다」 가 섰고, 사람은 있는 적합을 없는 줄 알고 다시 맞췄다.
+    void reload().catch((caught: unknown) => {
+      setFits([])
+      setFitsFailed(true)
+      setError(caught instanceof Error ? caught : new Error('맞춘 계수 목록을 읽지 못했습니다.'))
+    })
   }, [reload])
 
   async function fit(terms?: number) {
@@ -732,6 +781,7 @@ function MasterCurveView({
     try {
       await viscoelasticApi.fitProny(curve.id, terms ? { terms } : {})
       await reload()
+      onChanged?.()
     } catch (caught) {
       setError(caught instanceof Error ? caught : new Error('맞추지 못했습니다.'))
     } finally {
@@ -748,6 +798,7 @@ function MasterCurveView({
       await viscoelasticApi.removePronyFit(target.id)
       setDropping(null)
       await reload()
+      onChanged?.()
     } catch (caught) {
       setDropping(null)
       setError(caught instanceof Error ? caught : new Error('지우지 못했습니다.'))
@@ -762,8 +813,9 @@ function MasterCurveView({
     const pairs: [number, number][] = []
     frequency.forEach((x, index) => {
       const y = storage[index]
-      // 로그 축에는 0 과 음수의 자리가 없다. 서버는 빈 칸을 null 로 보낸다.
-      if (x != null && y != null && x > 0 && y > 0) pairs.push([x, y])
+      // 로그 축에는 0 과 음수의 자리가 없다. 서버는 빈 칸을 null 로 보낸다. 탄성률은 **표의 단위로**
+      // 그린다(2026-11-28 전반 점검) — 그림만 Pa(1e9)라 아래 Prony 표의 MPa(1000)와 나란히 섰다.
+      if (x != null && y != null && x > 0 && y > 0) pairs.push([x, toDisplay(y, 'Pa')])
     })
     return pairs
   }, [points.data])
@@ -783,8 +835,8 @@ function MasterCurveView({
         {/* 축이 둘 다 로그다. 선형으로 그리면 점 대부분이 왼쪽 끝에 뭉친다. */}
         <CurveChart
           points={chart}
-          xLabel="환산 주파수 (Hz)"
-          yLabel={shear ? '저장 전단 탄성률 G′ (Pa)' : '저장 탄성률 (Pa)'}
+          xLabel={axisLabel('환산 주파수', 'Hz')}
+          yLabel={axisLabel(shear ? '저장 전단 탄성률 G′' : '저장 탄성률', 'Pa')}
           logX
           logY
           height={320}
@@ -802,7 +854,7 @@ function MasterCurveView({
             </span>
             {Object.entries(curve.parameters).map(([key, value]) => (
               <Badge key={key} variant="outline" className="text-xs">
-                {key} {Number(value).toPrecision(4)}
+                {parameterText(key, Number(value))}
               </Badge>
             ))}
           </div>
@@ -923,7 +975,7 @@ function MasterCurveView({
                 onClose={() => setDropping(null)}
               />
             </>
-          ) : (
+          ) : fitsFailed ? null : (
             <p className="text-muted-foreground rounded-md border p-6 text-center text-sm">
               아직 맞춘 계수가 없습니다.
             </p>

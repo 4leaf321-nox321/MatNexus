@@ -509,10 +509,16 @@ export function GroupsPanel({
   only,
   list = true,
   onCardMade,
+  onGroupsChanged,
 }: {
   materialId: string
   /** 묶음 결과로 카드를 만든 뒤. CAE 카드 탭이 목록을 다시 읽는 데 쓴다. */
   onCardMade?: () => void
+  /**
+   * 묶음 결과를 만들거나 지운 뒤 — **재료 화면의 물성 표가 다시 읽는다**(2026-11-28 전반 점검). CAE 카드
+   * 탭에서 만든 · 지운 글로벌 피팅이 「물성」 탭의 `[피팅]` 줄에 새로고침 전까지 안 섰다.
+   */
+  onGroupsChanged?: () => void
   /**
    * 이 시험종류에 쓸 수 있는 방법만. 안 주면 전부.
    *
@@ -684,6 +690,7 @@ export function GroupsPanel({
       setBasedOn(null)
       selection.clear()
       rows.reload()
+      onGroupsChanged?.()
     } catch (error) {
       setFailed(error as Error)
     } finally {
@@ -760,7 +767,10 @@ export function GroupsPanel({
               spec={specs.find((s) => s.id === row.plugin_id)}
               plots={plots}
               onCardMade={onCardMade}
-              onChanged={() => rows.reload()}
+              onChanged={() => {
+                rows.reload()
+                onGroupsChanged?.()
+              }}
               onError={setFailed}
               onRefit={openFrom}
             />

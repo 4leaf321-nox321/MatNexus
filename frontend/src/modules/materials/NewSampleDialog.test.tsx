@@ -6,7 +6,7 @@
  * 밀도는 그 로트에서 잰 값이다.
  */
 
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -100,6 +100,12 @@ describe('시료 추가', () => {
     samples.mockResolvedValue([])
     render(<NewSampleDialog materialId="m1" open onClose={vi.fn()} onCreated={vi.fn()} />)
     await screen.findByLabelText('제조사')
+    await waitFor(() => expect(samples).toHaveBeenCalled())
+    // **데이터가 화면에 닿은 뒤에 「없다」 를 본다**(2026-11-28 전반 점검) — 호출만 기다리면 응답이
+    // 늦는 머신에서 빈 화면을 보고 틀린 이유로 통과한다.
+    await act(async () => {
+      await samples.mock.results[0]?.value
+    })
     expect(screen.queryByText(/채워 두었습니다/)).toBeNull()
     expect(screen.getByLabelText('제조사')).toHaveValue('')
   })

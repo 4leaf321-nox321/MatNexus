@@ -81,7 +81,12 @@ export function MergeWorkspaceDialog({
     void workspacesApi
       .mergeConflicts(workspace.slug, target)
       .then((rows) => alive && setConflicts(rows))
-      .catch(() => alive && setConflicts([]))
+      // 못 읽었으면 「충돌 없음」 이 아니다(2026-11-28 전반 점검) — 빈 목록으로 두면 그렇게 보였다.
+      .catch((caught: unknown) => {
+        if (!alive) return
+        setConflicts(null)
+        setError(caught instanceof Error ? caught : new Error('충돌 목록을 읽지 못했습니다.'))
+      })
     return () => {
       alive = false
     }
@@ -204,7 +209,8 @@ export function MergeWorkspaceDialog({
           {!moved && (
             <Button
               onClick={() => void run()}
-              disabled={busy || !target || (conflicts?.length ?? 0) > 0}
+              // 충돌을 모르면(읽는 중 · 못 읽음) 합치지 않는다 — 서버가 최종 판정하지만 화면이 「없음」 으로 읽게 두지 않는다.
+              disabled={busy || !target || conflicts === null || conflicts.length > 0}
             >
               {busy ? <Loader2 className="size-4 animate-spin" /> : <Merge className="size-4" />}
               {total > 0 ? `${total.toLocaleString('ko-KR')}건을 옮기고 병합` : '병합'}

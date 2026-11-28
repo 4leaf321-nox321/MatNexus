@@ -117,3 +117,15 @@ describe('무엇이 옮겨지는지 보고 누른다', () => {
     expect(onDone).toHaveBeenCalled()
   })
 })
+
+describe('충돌 목록을 못 읽으면', () => {
+  it('「충돌 없음」 으로 두지 않고 말하며 단추를 잠근다', async () => {
+    // 2026-11-28 전반 점검: 실패를 빈 목록으로 두어 충돌이 없는 것처럼 보였다.
+    mergeConflicts.mockRejectedValue(new Error('충돌 목록을 읽지 못했습니다.'))
+    show()
+    await userEvent.click(await screen.findByLabelText('합칠 대상 부서'))
+    await userEvent.click(screen.getByRole('option', { name: /새 팀/ }))
+    expect(await screen.findByText('충돌 목록을 읽지 못했습니다.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /옮기고 병합/ })).toBeDisabled()
+  })
+})

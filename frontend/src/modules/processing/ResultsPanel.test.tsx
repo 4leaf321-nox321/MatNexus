@@ -319,3 +319,26 @@ describe('낡은 결과 (2026-11-15)', () => {
     await waitFor(() => expect(processingApi.adopt).toHaveBeenCalledWith('r1', true))
   })
 })
+
+describe('고칠 수 없는 시험', () => {
+  it('채택 단추를 끄고 까닭을 말풍선으로 단다', async () => {
+    // 2026-11-28 전반 점검: 서버는 막는데 단추가 서 있어, 눌러 보고 403 을 받은 뒤에야 알았다.
+    render(
+      <ResultsPanel
+        testRunId="t1"
+        access={{
+          can_edit: false,
+          can_hand_over: false,
+          edit_workspace: null,
+          edit_workspace_slug: null,
+          reason: '등록자 · 편집을 받은 부서만 고칩니다',
+          registrant: '홍길동',
+          registrant_id: 'u1',
+        }}
+      />
+    )
+    const adopt = await screen.findByRole('button', { name: /채택/ })
+    expect(adopt).toBeDisabled()
+    expect(adopt).toHaveAttribute('title', '등록자 · 편집을 받은 부서만 고칩니다')
+  })
+})

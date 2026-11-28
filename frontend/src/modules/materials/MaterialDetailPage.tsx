@@ -373,8 +373,12 @@ export default function MaterialDetailPage() {
             표에 `[묶음]` 배지로 서고, 만들기는 그 시험종류의 상세 안으로 간다 —
             묶을 방법이 없는 종류에서는 아예 안 뜬다. */}
         <TabsContent value="properties" className="mt-2 min-h-0 flex-1">
+          {/* **재료가 바뀌면 처음부터**(`key`, 2026-11-28 전반 점검) — 재료 A 에서 고른 시험종류 ·
+              카드 종류 거르기가 B 로 가도 남아, 그 종류가 없는 B 의 목록이 텅 비고 「전체」 로 되돌릴
+              칩 줄도 안 섰다. 「… 통계를 남겼습니다」 안내도 B 에 그대로 섰다. */}
           {id && (
             <PropertiesPanel
+              key={id}
               materialId={id}
               declared={item?.declared_properties}
               parameterSets={parameterSets.data ?? []}
@@ -433,7 +437,13 @@ export default function MaterialDetailPage() {
             그 거동을 솔버가 읽는 모양으로 굳힌다. 옆 탭인 이유는 입력이 옆
             탭의 대표 곡선이기 때문이다. */}
         <TabsContent value="cards" className="mt-2 min-h-0 flex-1 overflow-y-auto pr-2">
-          {id && <FittingPanel materialId={id} />}
+          {id && (
+            <FittingPanel
+              key={id}
+              materialId={id}
+              onGroupsChanged={() => groupRows.reload()}
+            />
+          )}
         </TabsContent>
 
         {/* 물성 탭이 통계를 곡선·표로 보인다면, 여기는 **무엇이 있고 없나**다 — 시험·선언·
@@ -486,7 +496,11 @@ export default function MaterialDetailPage() {
       <SampleExplorer
         materialId={id}
         samples={samples.data ?? []}
-        onChanged={() => samples.reload()}
+        onChanged={() => {
+          samples.reload()
+          // 머리의 「시료 N건」 은 재료가 센다 — 시료를 지우거나 옮기면 그것도 다시 읽는다(2026-11-28).
+          material.reload()
+        }}
         onAddSample={() => setAddingSample(true)}
         // 주소가 시료·시편을 지목하면 그 자리를 열어 준다 — 시편에는 제 화면이
         // 없어서, 밖에서 「그 시편으로」 보내는 길이 이것뿐이다.
