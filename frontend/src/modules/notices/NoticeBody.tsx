@@ -16,10 +16,13 @@ export function NoticeBody({ text, className }: { text: string; className?: stri
   return (
     <div className={cn('whitespace-pre-wrap', className)}>
       {text.split(TOKEN).map((part, at) => {
-        if (part.length > 4 && part.startsWith('**') && part.endsWith('**')) {
+        // 잡은 조각은 홀수 자리다(split 의 묶음). 짝수 자리는 그 사이 글 — `**` 로 시작하고
+        // 끝나도(줄을 넘는 별표) 표기가 아니다. 짝의 길이는 정규식이 이미 보장한다.
+        if (at % 2 === 0) return part
+        if (part.startsWith('**')) {
           return <strong key={at}>{part.slice(2, -2)}</strong>
         }
-        if (part.length > 2 && part.startsWith('`') && part.endsWith('`')) {
+        if (part.startsWith('`')) {
           return (
             <code key={at} className="bg-muted rounded px-1 font-mono text-[0.9em]">
               {part.slice(1, -1)}

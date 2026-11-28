@@ -307,6 +307,7 @@ SOURCE_NOTES = {
     "sample": "시료에서 잰 값",
     "material": "재료에 적힌 공칭값",
     "manual": "사람이 직접 넣은 값",
+    "mixed": "잰 값과 사람이 넣은 값을 섞은 평균",
     "prony": "Prony 적합의 순간 탄성률",
     "statistics": "채택한 시험 결과들의 평균",
     "lve": "선형 점탄성 구간의 탄성률(시험 평균)",
@@ -1483,6 +1484,9 @@ def create_card(
     modulus_item = _item_of("elastic", "youngs_modulus")
     stated = _declared(group.material, modulus_item)
     stated_row = _declared_row(group.material, modulus_item)
+    modulus_origin = _modulus_source(
+        [member.result for member in group.members], group.material, measured="measured"
+    )
     poisson = _inherit_poisson(group.material, payload.poisson_ratio)
     density = _inherit_density(group.material, samples, payload.density)
     thermal = _thermal_block(group.material)
@@ -1492,6 +1496,8 @@ def create_card(
         # 잰 값이면 처리 결과가 근거를 들고 있다. 적은 값일 때만 적는다 —
         # **어느 문서에서 왔는지가 카드에 없으면 되짚을 수 없다.**
         f"탄성계수: {stated.detail}" if modulus is None and stated.value is not None else "",
+        # 결과의 E 가 사람이 넣은 값이면 그것도 — 처리 결과만으로는 「직접 입력」 이 안 보인다.
+        modulus_origin.note if modulus is not None else "",
         f"푸아송비: {poisson.detail}" if poisson.detail else "",
         f"밀도: {density.detail}" if density.detail else "",
         *_thermal_notes(group.material, thermal),
@@ -1593,7 +1599,11 @@ def create_card(
         # 사람이 적은 문헌값을 쓴다 — 밀도가 `시료 실측 → 재료 공칭` 으로
         # 떨어지는 것과 같은 규칙이다(ADR 0016).
         **(
-            {"youngs_modulus": modulus, "youngs_modulus_source": "measured"}
+            {
+                "youngs_modulus": modulus,
+                "youngs_modulus_source": modulus_origin.source,
+                **modulus_origin.extra,
+            }
             if modulus is not None
             else (
                 {
@@ -2986,6 +2996,95 @@ def _mean_scalar_of_results(
     return float(np.mean(found)), len(found)
 
 
+#: 처리 결과의 `youngs_modulus` 를 내는 단계. **그 단계의 방법이 「잰 값인가」 를 말한다.**
+ELASTIC_MODULUS = "tensile.elastic_modulus"
+#: 재료에 적은 탄성계수를 가리키는 참조(`curvedata.declared_scalars`).
+DECLARED_MODULUS = "@declared_youngs_modulus"
+
+
+def _modulus_origin(result: ProcessingResult) -> str:
+    """이 결과의 `youngs_modulus` 가 어디서 왔나 — `measured` · `declared` · `manual`.
+
+    방법이 「직접 입력」 이면 그 값은 사람이 넣은 숫자다. 단계는 저장한 그때의 것
+    (`steps_snapshot`)을 본다 — 참조(`@declared_youngs_modulus`)가 글자 그대로 남는 자리다.
+    """
+    for step in reversed(result.steps_snapshot or []):
+        if str(step.get("plugin")) != ELASTIC_MODULUS:
+            continue
+        options = step.get("options") or {}
+        if options.get("method") != "manual":
+            return "measured"
+        given = str(options.get("manual_modulus") or "").strip()
+        return "declared" if given == DECLARED_MODULUS else "manual"
+    return "measured"
+
+
+@dataclass(frozen=True)
+class _ModulusSource:
+    """카드 탄성계수 칸의 출처 — 값은 결과들의 평균 그대로, 무엇의 평균인지만 가린다."""
+
+    source: str
+    extra: dict[str, Any]
+    """출처에 딸린 칸(`youngs_modulus_reference`)."""
+    note: str
+    """근거 한 줄. 잰 값이면 비어 있다 — 처리 결과가 근거를 든다."""
+
+
+def _modulus_source(
+    results: Sequence[ProcessingResult], material: Material, *, measured: str
+) -> _ModulusSource:
+    """결과들의 탄성계수가 **잰 값인지 사람이 넣은 값인지** — 카드 칸 `youngs_modulus_source`.
+
+    2026-11-28(C-000011 다시 처리, CompCore 요청): 18점 곡선이라 탄성계수를 「직접 입력」 의
+    `@declared_youngs_modulus`(재료에 적은 210.6 GPa)로 돌렸는데, 카드는 결과의 E 를 언제나
+    `measured`(묶음 카드는 `statistics`)로 적었다 — 적은 값을 잰 값이라고 말한다. `measured` 는
+    잰 값일 때 쓸 이름이다(경로마다 다르다).
+    """
+    origins = Counter(
+        _modulus_origin(result)
+        for result in results
+        if any(str(one.get("key")) == "youngs_modulus" for one in result.scalars or [])
+    )
+    if set(origins) <= {"measured"}:
+        return _ModulusSource(measured, {}, "")
+    if set(origins) == {"declared"}:
+        item = _item_of("elastic", "youngs_modulus")
+        stated = _declared(material, item)
+        row = _declared_row(material, item)
+        if stated.value is not None:
+            return _ModulusSource(
+                stated.source,
+                {"youngs_modulus_reference": str(row["reference"])}
+                if row and row.get("reference")
+                else {},
+                f"탄성계수: 처리에서 재료에 적은 값(`{DECLARED_MODULUS}`)을 넣었습니다 — "
+                f"잰 값이 아닙니다. {stated.detail}",
+            )
+        # 처리한 뒤 재료에서 그 값을 지웠다 — 어느 문서인지 더는 모르니 「직접 넣은 값」 이다.
+        return _ModulusSource(
+            "manual", {}, "탄성계수: 처리에서 재료에 적은 값을 넣었습니다 — 잰 값이 아닙니다."
+        )
+    if set(origins) == {"manual"}:
+        return _ModulusSource(
+            "manual", {}, "탄성계수: 처리에서 사람이 직접 넣은 값입니다 — 잰 값이 아닙니다."
+        )
+    counted = " · ".join(
+        f"{label} {origins[key]}건"
+        for key, label in (
+            ("measured", "잰 값"),
+            ("declared", "재료에 적은 값"),
+            ("manual", "직접 넣은 값"),
+        )
+        if origins[key]
+    )
+    return _ModulusSource(
+        "mixed",
+        {},
+        f"탄성계수: 결과 {sum(origins.values())}건 가운데 {counted}의 평균입니다 — 잰 값만의 "
+        "평균이 아닙니다.",
+    )
+
+
 @router.post("/cards/rate-dependent", response_model=PropertyCardOut, status_code=201)
 def create_rate_card(
     payload: RateCardSaveRequest,
@@ -3021,7 +3120,10 @@ def create_rate_card(
     material = lineage.material
     used, basis_warnings = _member_results(db, row, lineage.runs)
     modulus, modulus_count = _mean_scalar_of_results(used, "youngs_modulus")
-    modulus_source = "statistics"
+    from_results = _modulus_source(
+        [result for _, result in used], material, measured="statistics"
+    )
+    modulus_source, modulus_extra = from_results.source, from_results.extra
     if modulus is None:
         stated = _declared(material, _item_of("elastic", "youngs_modulus"))
         modulus, modulus_source = stated.value, stated.source
@@ -3051,7 +3153,7 @@ def create_rate_card(
         (
             f"탄성계수: 묶음이 쓴 결과 {modulus_count}건의 평균입니다."
             if modulus_source == "statistics"
-            else f"탄성계수: 재료에 적어 둔 값입니다({modulus_source})."
+            else from_results.note or f"탄성계수: 재료에 적어 둔 값입니다({modulus_source})."
         ),
         f"푸아송비: {poisson.detail}" if poisson.detail else "",
         f"밀도: {density.detail}" if density.detail else "",
@@ -3080,7 +3182,11 @@ def create_rate_card(
             "elastic": {
                 "values": {
                     **(
-                        {"youngs_modulus": modulus, "youngs_modulus_source": modulus_source}
+                        {
+                            "youngs_modulus": modulus,
+                            "youngs_modulus_source": modulus_source,
+                            **modulus_extra,
+                        }
                         if modulus is not None
                         else {}
                     ),
@@ -3197,7 +3303,10 @@ def create_card_from_group(
     material = lineage.material
     used, basis_warnings = _member_results(db, row, lineage.runs)
     modulus, modulus_count = _mean_scalar_of_results(used, "youngs_modulus")
-    modulus_source = "statistics"
+    from_results = _modulus_source(
+        [result for _, result in used], material, measured="statistics"
+    )
+    modulus_source, modulus_extra = from_results.source, from_results.extra
     if modulus is None:
         stated = _declared(material, _item_of("elastic", "youngs_modulus"))
         modulus, modulus_source = stated.value, stated.source
@@ -3226,7 +3335,8 @@ def create_card_from_group(
                 (
                     f"탄성계수: 묶음이 쓴 결과 {modulus_count}건의 평균입니다."
                     if modulus_source == "statistics"
-                    else f"탄성계수: 재료에 적어 둔 값입니다({modulus_source})."
+                    else from_results.note
+                    or f"탄성계수: 재료에 적어 둔 값입니다({modulus_source})."
                 ),
                 f"푸아송비: {poisson.detail}" if poisson.detail else "",
                 f"밀도: {density.detail}" if density.detail else "",
@@ -3237,7 +3347,11 @@ def create_card_from_group(
     elastic_values: dict[str, Any] = {}
     if modulus is not None:
         elastic_values.update(
-            {"youngs_modulus": modulus, "youngs_modulus_source": modulus_source}
+            {
+                "youngs_modulus": modulus,
+                "youngs_modulus_source": modulus_source,
+                **modulus_extra,
+            }
         )
     if poisson.value is not None:
         elastic_values.update(

@@ -1,6 +1,7 @@
 """카드 · 통계 결함 수정(2026-11-15) — **조용히 섞이던 것들.**
 
 잰 E 와 적은 E(T)        시험으로 잰 E 가 있으면 재료에 적어 둔 E(T) 표를 탄성 블록에 안 붙인다
+카드 E 의 출처            처리에서 직접 넣은 E 는 `measured` 가 아니다(2026-11-28)
 시험 온도                23 ℃ 와 80 ℃ 시험이 한 평균 · 대표 곡선 · 카드가 되지 않는다
 낡은 채택 결과            옛 치수 · 옛 원본으로 낸 결과는 통계 · 카드에 경고, 채택은 확인
 묶음 카드의 E            묶을 때 쓴 결과에서 읽는다(지금 채택이 아니라)
@@ -395,7 +396,8 @@ def test_잰_E_가_있으면_적어_둔_온도표를_탄성_블록에_안_붙인
     assert card.status_code == 201, card.text
     elastic = card.json()["blocks"]["elastic"]
     assert elastic["values"]["youngs_modulus"] == pytest.approx(195e9)
-    assert elastic["values"]["youngs_modulus_source"] == "measured"
+    # 결과의 E 다 — 18점 고정물이라 직접 넣었고, 출처도 그렇게 적힌다(2026-11-28).
+    assert elastic["values"]["youngs_modulus_source"] == "manual"
     assert not any("youngs_modulus" in row for row in elastic.get("rows") or []), elastic.get(
         "rows"
     )
@@ -416,6 +418,84 @@ def test_잰_E_가_있으면_적어_둔_온도표를_탄성_블록에_안_붙인
         pytest.approx(206e9),
         pytest.approx(170e9),
     ]
+
+
+# --- 카드 E 의 출처 — 처리에서 넣은 값은 잰 값이 아니다(2026-11-28) -------------------------
+
+
+def test_처리에서_재료에_적은_E_를_넣었으면_카드도_적은_값이라고_말한다(
+    client: TestClient,
+    admin_headers: dict[str, str],
+    db: Session,
+    material: Any,
+    axis: None,
+) -> None:
+    """C-000011 다시 처리(CompCore 요청): 18점 곡선이라 E 를 「직접 입력」 의
+    `@declared_youngs_modulus` 로 돌렸는데, 카드는 `measured` 라고 적었다."""
+    _declare_modulus_table(client, admin_headers, material["id"])
+    run_id = _run(client, admin_headers, db, material["id"])
+    steps = _steps()
+    steps[3] = {
+        "plugin": "tensile.elastic_modulus",
+        "options": {"method": "manual", "manual_modulus": "@declared_youngs_modulus"},
+    }
+    _process(client, admin_headers, run_id, steps)
+    card = client.post(
+        "/api/fitting/cards",
+        json={
+            "material_id": material["id"],
+            "test_type_key": "tensile",
+            "orientation": "MD",
+            "label": "적은 E 로 처리",
+        },
+        headers=admin_headers,
+    )
+    assert card.status_code == 201, card.text
+    values = card.json()["blocks"]["elastic"]["values"]
+    assert values["youngs_modulus"] == pytest.approx(206e9)
+    assert values["youngs_modulus_source"] == "declared:standard"
+    assert values["youngs_modulus_reference"] == "EN 1993-1-2 표 3.1"
+    assert any(
+        "재료에 적은 값(`@declared_youngs_modulus`)을 넣었습니다 — 잰 값이 아닙니다" in line
+        for line in card.json()["source"]["notes"]
+    ), card.json()["source"]["notes"]
+
+
+def _result(*, method: str | None, given: object = None) -> Any:
+    """`youngs_modulus` 를 낸 처리 결과 — 탄성계수 단계의 방법만 다르다."""
+    from app.modules.processing.models import ProcessingResult
+
+    options: dict[str, Any] = {} if method is None else {"method": method}
+    if given is not None:
+        options["manual_modulus"] = given
+    return ProcessingResult(
+        steps_snapshot=[{"plugin": "tensile.elastic_modulus", "options": options}],
+        scalars=[{"key": "youngs_modulus", "value": 200e9, "si_unit": "Pa"}],
+    )
+
+
+def test_카드_E_의_출처는_결과의_탄성계수_단계가_정한다() -> None:
+    """잰 값만 `measured`(묶음 카드는 `statistics`) — 넣은 값 · 섞인 평균은 그렇다고 적는다."""
+    from app.modules.fitting.routes import _modulus_source
+    from app.modules.materials.models import Material
+
+    material = Material(declared_properties=[])
+    measured = _result(method="linear_regression")
+    default = _result(method=None)  # 방법을 안 적으면 기본 회귀다
+    typed = _result(method="manual", given=200e9)
+    declared = _result(method="manual", given="@declared_youngs_modulus")
+
+    assert _modulus_source([measured, default], material, measured="statistics").source == (
+        "statistics"
+    )
+    assert _modulus_source([typed], material, measured="measured").source == "manual"
+    # 처리한 뒤 재료에서 그 값을 지웠으면 어느 문서인지 모른다 — 직접 넣은 값이다.
+    assert _modulus_source([declared], material, measured="measured").source == "manual"
+    mixed = _modulus_source([measured, declared, typed], material, measured="measured")
+    assert mixed.source == "mixed"
+    assert "잰 값 1건 · 재료에 적은 값 1건 · 직접 넣은 값 1건" in mixed.note
+    # E 를 낸 결과가 없으면 잰 값 이름 그대로 — 부르는 쪽이 재료에 적은 값으로 넘어간다.
+    assert _modulus_source([], material, measured="measured").source == "measured"
 
 
 # --- 낡은 채택 결과 --------------------------------------------------------------------------

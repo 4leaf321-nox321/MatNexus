@@ -39,6 +39,7 @@ const SOURCE_LABELS: Record<string, string> = {
   sample: '시료 실측',
   material: '재료 공칭',
   manual: '직접 입력',
+  mixed: '실측 · 입력 섞임',
   prony: 'Prony 적합',
   statistics: '시험 평균',
   lve: '선형 점탄성 구간',

@@ -246,7 +246,8 @@ class Test카드가_되고_덱이_된다:
         assert len(blocks["table"]["rows"]) == len(blocks["rate_table"]["rows"]) // 3
         # 탄성계수는 채택 결과에서, 푸아송비·밀도는 재료에서 — 출처가 적힌다.
         assert blocks["elastic"]["values"]["youngs_modulus"] == pytest.approx(200e9)
-        assert blocks["elastic"]["values"]["youngs_modulus_source"] == "statistics"
+        # 그 결과들의 E 는 직접 넣은 값이다(`STEPS`) — 출처도 그렇게 적힌다(2026-11-28).
+        assert blocks["elastic"]["values"]["youngs_modulus_source"] == "manual"
         assert blocks["elastic"]["values"]["poisson_ratio"] == pytest.approx(0.3)
         assert "jc_c" in blocks["rate_table"]["values"]
         assert body["source"]["sample_count"] == 3

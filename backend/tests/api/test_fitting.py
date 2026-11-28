@@ -1834,7 +1834,9 @@ class Test선언물성이_덱까지:
             headers=admin_headers,
         ).json()
         elastic = values(card, "elastic")
-        assert elastic["youngs_modulus_source"] == "measured"
+        # 결과의 E 가 이긴다. 그 E 는 18점 고정물이라 **직접 넣은 값**이고, 출처도 그렇게
+        # 적힌다(2026-11-28 — 전에는 `measured` 로 적혀 넣은 값을 잰 값이라고 했다).
+        assert elastic["youngs_modulus_source"] == "manual"
         assert elastic["youngs_modulus"] > 1e10
 
     def test_열물성_블록이_생긴다(
