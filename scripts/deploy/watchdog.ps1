@@ -233,6 +233,17 @@ switch ($verdict) {
 }
 
 # 응답 없음
+# **멈춘 서비스의 답 없음은 세지 않는다**(2026-11-28 전반 점검). 세면 배포가 서비스를 내린 동안 횟수가
+# 쌓였다가(1 → 2 → 3 에서 지움 → 1 …), 막 띄운 서버가 아직 포트를 안 연 순간 문턱을 넘어 불필요하게
+# 재시작했다. 띄우는 중(StartPending)도 Running 이 아니라 세지 않는다.
+$running = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+if ($running -and $running.Status -ne 'Running') {
+    if ($state.failures -ne 0) {
+        $state.failures = 0
+        Write-State $state
+    }
+    exit 0
+}
 $state.failures = $state.failures + 1
 Write-Log "답 없음 ($($state.failures)/$Threshold): $detail"
 if ($state.failures -lt $Threshold) { Write-State $state; exit 0 }

@@ -193,3 +193,14 @@ class Test전반_점검:
         assert "밀도: 재료에 적힌 공칭값" not in made.deck.provenance
         assert made.deck.rows("elastic") != []  # E 는 MatNexus 의 것 — 온도별 표는 그대로
         assert not any("온도별 탄성 표" in one for one in made.notes)
+
+    def test_곁딸린_카드는_못_읽은_재료로_세지_않는다(self) -> None:
+        """`*MAT_ADD_EROSION` 처럼 이미 있는 MID 에 붙는 카드를 「칸 차례를 몰라 안 읽은 카드」
+        로 셌다."""
+        text = (
+            "*MAT_ELASTIC\n5,7.85e-9,210000,0.3\n"
+            "*MAT_ADD_EROSION\n5,0,0,0\n*MAT_THERMAL_ISOTROPIC\n5,7.85e-9\n*END\n"
+        )
+        found = dyna_base.read(text)
+        assert set(found.materials) == {5}
+        assert found.skipped == ()

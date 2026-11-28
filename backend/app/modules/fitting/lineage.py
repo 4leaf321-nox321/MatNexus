@@ -156,7 +156,11 @@ def deck_sources(text: str) -> list[Found]:
                 pending.catalog_material_name = catalog.group(1)
                 pending.catalog_material_id = uuid.UUID(catalog.group(2))
             continue
-        if stripped.upper().startswith("*MAT"):
+        if stripped.upper().startswith("*MAT") and not dyna_base.is_auxiliary(
+            stripped.split()[0]
+        ):
+            # 곁딸린 카드(`*MAT_ADD_…`)는 앞 본 카드의 MID 에 붙는다 — 따로 세면 「출처 없음」
+            # 이 섰다.
             pending.keyword = stripped.split()[0]
             pending.mid = _mid_of(lines, index)
             out.append(pending)

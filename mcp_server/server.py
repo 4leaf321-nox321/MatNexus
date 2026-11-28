@@ -6116,7 +6116,10 @@ async def get_catalog_batch(ctx: Context, key: str | None = None) -> dict[str, A
     """반입 묶음 하나(또는 `key` 없이 목록) — 줄 수 · 라이선스 집계 · 사내가 받아 간 값 수."""
     if key:
         return await _get(ctx, f"/catalog/batches/{key}")
-    return {"batches": await _get(ctx, "/catalog/batches")}
+    batches = await _get(ctx, "/catalog/batches")
+    if isinstance(batches, dict) and "error" in batches:
+        return batches  # 못 읽었다 — `{"batches": {"error": …}}` 로 감싸면 목록처럼 읽힌다(2026-11-28)
+    return {"batches": batches}
 
 
 @mcp.tool()
@@ -6993,6 +6996,10 @@ async def assign_inbox_item(
     """
     if dry_run:
         detail = await _get(ctx, f"/pipelines/inbox/{item_id}")
+        if isinstance(detail, dict) and "error" in detail:
+            # 항목을 못 읽었으면 미리보기가 아니다 — 오류를 `item` 안에 넣은 채 「미리보기」 로 내면 사람은
+            # 붙일 항목을 본 줄 안다(2026-11-28 전반 점검).
+            return detail
         return {
             "dry_run": True,
             "item": detail,

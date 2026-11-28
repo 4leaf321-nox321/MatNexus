@@ -110,6 +110,18 @@ def _data_lines(lines: list[str], start: int) -> list[str]:
     return out
 
 
+#: **곁딸린 재료 카드** — 이미 있는 MID 에 성질을 더하는 카드라 그 MID 의 ro · e · pr 이 없다
+#: (`*MAT_ADD_EROSION` · `*MAT_ADD_FATIGUE` · `*MAT_THERMAL_ISOTROPIC` …). 전에는 「칸 차례를
+#: 몰라 값을 안 읽은 재료 카드」 로 세어, 같은 MID 의 본 카드를 읽었는데도 안내가
+#: 섰다(2026-11-28 전반 점검).
+AUXILIARY = ("MAT_ADD", "MAT_THERMAL")
+
+
+def is_auxiliary(keyword: str) -> bool:
+    """`*MAT…` 키워드(별표 · 접미 없이도)가 곁딸린 카드인가."""
+    return keyword.lstrip("*").upper().startswith(AUXILIARY)
+
+
 def after_title(lines: list[str], start: int) -> int:
     """`*MAT…_TITLE` 의 **제목 줄 다음** 자리 — 제목은 비어 있어도 한 줄이다(주석만 건너뛴다).
 
@@ -140,6 +152,8 @@ def read(text: str) -> BaseDeck:
         raw = line[1:].split()[0].upper() if line[1:].split() else ""
         width = 20 if raw.endswith("+") or long_all else 10
         keyword = raw.rstrip("+-")
+        if is_auxiliary(keyword):
+            continue
         titled = keyword.endswith("_TITLE")
         base = keyword.removesuffix("_TITLE")
         data = _data_lines(lines, after_title(lines, index + 1) if titled else index + 1)

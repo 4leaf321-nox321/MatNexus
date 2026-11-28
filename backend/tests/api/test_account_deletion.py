@@ -200,3 +200,34 @@ def test_ownership_transfer_follows_the_column_name_convention(db: Session) -> N
         db.execute(DropTable(samples, if_exists=True))
         db.commit()
         Base.metadata.remove(samples)
+
+
+def test_쓴_사람_칸은_승계하지_않고_계정을_지우면_비운다(db: Session) -> None:
+    """2026-11-28 전반 점검: 승계가 이름 규약으로 `created_by_id` 를 전부 넘겨, 지운 사람의
+    카드 코멘트 · VOC · 승인 요청이 승계자의 말이 됐다(승계자가 지울 수도 있었다). 그 칸은
+    넘기지 않고, 외래키가 SET NULL 이라 계정을 지우면 「알 수 없음」 이 된다 — 규칙이 없으면
+    남은 참조가 삭제를 막는다."""
+    import app.all_models  # noqa: F401
+    from app.modules.voc.models import VocItem
+    from app.shared.dependents import AUTHORED
+
+    for table, column in AUTHORED:
+        (fk,) = Base.metadata.tables[table].c[column].foreign_keys
+        assert fk.ondelete == "SET NULL", (table, column)
+
+    workspace = Workspace(slug="author", name="작성자팀")
+    db.add(workspace)
+    db.flush()
+    leaver = make_user(db, "leaver2", workspace)
+    successor = make_user(db, "successor2", workspace)
+    item = VocItem(
+        title="화면이 안 바뀝니다", body="저장 뒤에도 옛 값", created_by_id=leaver.id
+    )
+    db.add(item)
+    db.commit()
+
+    moved = transfer_ownership(db, table="users", from_pk=leaver.id, to_pk=successor.id)
+    assert ("voc_items", "created_by_id") not in {(ref.table, ref.column) for ref in moved}
+    db.refresh(item)
+    assert item.created_by_id == leaver.id
+    db.rollback()

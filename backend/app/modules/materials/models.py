@@ -761,7 +761,12 @@ class MaterialApprovalRequest(Base):
     client: Mapped[str | None] = mapped_column(String(20), nullable=True)
     """사람이 아닌 길(`mcp` …)로 들어왔으면 그 이름 — 화면은 「AI(MCP) 경유」 로 적는다."""
     created_by_id: Mapped[uuid.UUID | None] = mapped_column(
-        PgUUID(as_uuid=True), ForeignKey("users.id"), index=True, nullable=True
+        # 요청한 사람 — 계정을 지우면 「알 수 없음」(SET NULL). 승계하지
+        # 않는다(`dependents.AUTHORED`).
+        PgUUID(as_uuid=True),
+        ForeignKey("users.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
     )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), index=True

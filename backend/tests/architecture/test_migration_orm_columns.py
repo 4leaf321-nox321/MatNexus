@@ -39,7 +39,23 @@ _ALTER = re.compile(
 
 def _text(path: str) -> str:
     """이어 붙인 문자열 조각(`"ALTER TABLE x " "ADD COLUMN …"`)을 한 줄로."""
-    return re.sub(r'"\s*\n\s*"', "", Path(path).read_text(encoding="utf-8"))
+    return _inline(re.sub(r'"\s*\n\s*"', "", Path(path).read_text(encoding="utf-8")))
+
+
+_CONSTANT = re.compile(r'^([A-Z_][A-Z0-9_]*)\s*(?::\s*str\s*)?=\s*"(\w+)"\s*$', re.M)
+
+
+def _inline(text: str) -> str:
+    """표 이름을 **상수로 적은 꼴**도 읽는다(2026-11-28 전반 점검) — `TABLE =
+    "vocabulary_terms"` 뒤 `op.add_column(TABLE, …)` · `f"ALTER TABLE {TABLE} ADD COLUMN …"` 는
+    위 정규식이 표 이름을 못 봐, 그 꼴로 칸을 더하면 이 시험이 그냥 지나갔다. 최근
+    마이그레이션에 그 꼴이 흔하다."""
+    for name, value in _CONSTANT.findall(text):
+        if value not in TABLES:
+            continue
+        text = re.sub(rf"add_column\(\s*{name}\b", f'add_column("{value}"', text)
+        text = text.replace("{" + name + "}", value)
+    return text
 
 
 def _order() -> list[tuple[str, str]]:
@@ -66,6 +82,16 @@ def test_옛_ORM_마이그레이션_뒤에_더한_칸은_거기서_미리_만든
         "`ALTER TABLE … ADD COLUMN IF NOT EXISTS …` 를 더하고, 새 마이그레이션도 같은 "
         "꼴로 쓰세요(AGENTS.md 「데이터」): " + ", ".join(missing)
     )
+
+
+def test_상수로_적은_표_이름도_읽는다() -> None:
+    sample = _inline(
+        'TABLE = "vocabulary_terms"\n'
+        'op.add_column(TABLE, sa.Column("new_one", sa.Text()))\n'
+        'op.execute(f"ALTER TABLE {TABLE} ADD COLUMN IF NOT EXISTS other_one TEXT")\n'
+    )
+    assert _ADD.findall(sample) == [("vocabulary_terms", "new_one")]
+    assert _ALTER.findall(sample) == [("vocabulary_terms", "other_one")]
 
 
 def test_ORM_을_쓰는_마이그레이션은_목록에_있다() -> None:

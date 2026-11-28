@@ -140,6 +140,18 @@ def blocking(references: list[Reference]) -> list[Reference]:
 #: "누가 승인했는가"는 사실이라 소유권처럼 이전할 수 있는 것이 아니다.
 OWNER_COLUMNS = frozenset({"owner_id", "created_by_id", "registered_by_id"})
 
+#: **「누가 썼나」 인 칸** — 이름은 소유 칸과 같지만 넘기지 않는다(2026-11-28 전반 점검).
+#: 넘기면 지운 사람의 카드 코멘트 · VOC · 승인 요청이 승계자의 말로 보이고, 승계자가 그것을
+#: 지울 수 있었다. 셋 다 외래키가 SET NULL 이라(마이그레이션 `e7b2c4a9d150`) 계정을 지우면 「알
+#: 수 없음」 이 된다.
+AUTHORED = frozenset(
+    {
+        ("property_card_remarks", "created_by_id"),
+        ("voc_items", "created_by_id"),
+        ("material_approval_requests", "created_by_id"),
+    }
+)
+
 
 def transfer_ownership(
     db: Session, *, table: str, from_pk: Any, to_pk: Any
@@ -155,7 +167,7 @@ def transfer_ownership(
 
     for source in Base.metadata.sorted_tables:
         for column in source.columns:
-            if column.name not in OWNER_COLUMNS:
+            if column.name not in OWNER_COLUMNS or (source.name, column.name) in AUTHORED:
                 continue
             if not any(fk.column.table.name == table for fk in column.foreign_keys):
                 continue

@@ -36,7 +36,13 @@ def asked(items: list[Any]) -> dict[str, Any]:
 def shaped(got: Any) -> dict[str, Any]:
     """서버 답 → AI 가 읽을 모양. 못 읽었으면 `error` 상태다(「없음」 이 아니다)."""
     if not isinstance(got, dict) or "error" in got:
-        return {"state": "error", "message": "받는 부서 추천을 읽지 못했습니다."}
+        # 서버가 까닭을 말했으면 그대로 옮긴다(2026-11-28 전반 점검) — 「읽기 전용 토큰입니다」 같은 까닭이
+        # 일반 문장으로 바뀌어 사라졌다.
+        why = got.get("error") if isinstance(got, dict) else None
+        return {
+            "state": "error",
+            "message": f"받는 부서 추천을 읽지 못했습니다 — {why}" if why else "받는 부서 추천을 읽지 못했습니다.",
+        }
     return {
         "state": got.get("state"),
         "message": got.get("message"),
