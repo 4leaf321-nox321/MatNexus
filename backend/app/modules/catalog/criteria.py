@@ -28,6 +28,7 @@
 
 from __future__ import annotations
 
+import re
 import uuid
 from dataclasses import dataclass
 from typing import Any
@@ -121,9 +122,56 @@ def test_method_of(conditions: dict[str, Any]) -> str | None:
     return None
 
 
+#: 대표(가운데) 값을 말하는 통계 표기 — 「mean of 5 specimens」 · 「typical」. 이것은 범위
+#: 표지처럼 묶을 때 뺀다. 그 밖의 통계량(와이블 모수 · 특성값 · 생존확률)은 다른 양이라 따로
+#: 줄을 세운다.
+_CENTRAL = re.compile(
+    r"\b(mean|average|avg|typical|median|nominal|single specimen)\b|평균|대표", re.IGNORECASE
+)
+
+
+def distinct_statistic(conditions: dict[str, Any]) -> str | None:
+    """**대표값도 범위의 끝도 아닌 통계량** — 그 글자, 아니면 `None`.
+
+    전에는 `statistic` · `value_type` 을 값과 상관없이 묶는 열쇠에서 뺐다. 그래서 같은 조건의
+    「3P-Weibull minimum (safe) life parameter alpha」 · 「Weibull characteristic fracture
+    strength」 가 평균과 한 줄에 들어 대표로 서거나 진짜 대표를 가렸다(2026-11-28 전반 점검,
+    개발 DB 허용치 대상 값 50여 건)."""
+    if value_bounds.side(conditions) is not None:
+        return None
+    for key in ("statistic", "value_type"):
+        text = conditions.get(key)
+        if isinstance(text, str) and text.strip() and not _CENTRAL.search(text):
+            return text.strip()
+    return None
+
+
 def _signature(conditions: dict[str, Any]) -> str:
     kept = {key: conditions[key] for key in sorted(conditions) if key not in _BOUND_KEYS}
+    distinct = distinct_statistic(conditions)
+    if distinct:
+        kept["statistic"] = distinct
     return repr(kept)
+
+
+Pair = tuple[CatalogValue, CatalogSource | None]
+
+
+def _ends(lower: list[Pair], upper: list[Pair]) -> tuple[Pair | None, Pair | None, bool]:
+    """하한 · 상한 — **같은 출처의 짝을 먼저**. 셋째는 「출처가 다른 끝끼리 섰다」.
+
+    전에는 둘을 따로 1위로 골라, 출처 A 「400 to 700」 과 규격 B 의 하한 355 가 「355 ~ 700」
+    한 범위로 나갔다 — 원문에 없는 범위다(2026-11-28 전반 점검). 짝이 없으면 각자 1위를 두고
+    말한다."""
+    if not lower or not upper:
+        return (lower[0] if lower else None, upper[0] if upper else None, False)
+    for low in lower:
+        if low[0].source_id is None:
+            continue
+        high = next((one for one in upper if one[0].source_id == low[0].source_id), None)
+        if high is not None:
+            return low, high, False
+    return lower[0], upper[0], True
 
 
 def _value(value: CatalogValue, source: CatalogSource | None) -> dict[str, Any]:
@@ -242,6 +290,9 @@ def collect(
             for key_, item in representative.semantic_conditions(first.conditions).items()
             if key_ not in _BOUND_KEYS
         }
+        statistic = distinct_statistic(representative.semantic_conditions(first.conditions))
+        if statistic:
+            conditions["statistic"] = statistic
         mode = MODES[key]
         component = {
             name: conditions[name]
@@ -251,8 +302,13 @@ def collect(
         caveats: list[str] = []
         if not middle:
             caveats.append("범위의 끝만 있다 — 가운데(대표) 값이 없다")
+        if statistic:
+            caveats.append(f"대표값이 아닌 통계량이다: {statistic}")
+        low, high, apart = _ends(lower, upper)
+        if apart:
+            caveats.append("하한과 상한의 출처가 다르다 — 한 문헌의 범위로 읽지 않는다")
         material = materials.get(material_id)
-        shown = middle[:1] + lower[:1] + upper[:1]
+        shown = middle[:1] + [one for one in (low, high) if one is not None]
         out.append(
             {
                 "catalog_material_id": material_id,
@@ -269,8 +325,8 @@ def collect(
                 "test_method": test_method_of(conditions),
                 "conditions": conditions,
                 "representative": _value(*middle[0]) if middle else None,
-                "lower": _value(*lower[0]) if lower else None,
-                "upper": _value(*upper[0]) if upper else None,
+                "lower": _value(*low) if low else None,
+                "upper": _value(*high) if high else None,
                 "others": len(members) - len(shown),
                 "caveat": " · ".join(caveats) or None,
             }

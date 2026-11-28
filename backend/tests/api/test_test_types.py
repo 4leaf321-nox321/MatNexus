@@ -18,9 +18,12 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.modules.tests.definitions import ensure_builtin_test_types
+from app.modules.tests.definitions import ensure_builtin_test_types, refresh_builtin_test_types
+from app.modules.tests.models import TestConditionField
+from app.modules.tests.models import TestType as TypeRow
 
 TRA = Path(__file__).resolve().parents[1] / "fixtures" / "Example.tra"
 
@@ -714,3 +717,66 @@ class Test덮어쓰기잠금:
         )
         assert made.status_code == 201, made.text
         assert made.json()["revision"] == 1
+
+
+class TestChoices:
+    """「선택」 조건의 보기 — 2026-11-28 전반 점검. 편집 창이 보기를 늘 `null` 로 보내, 라벨만
+    고쳐 저장해도 DMA 「변형 모드」 의 보기가 지워졌고 그 뒤로 업로드가 막혔다."""
+
+    def test_보기_없는_선택_조건은_거절한다(
+        self, client: TestClient, admin_headers: dict[str, str]
+    ) -> None:
+        broken = {
+            **SHEAR,
+            "conditions": [
+                {"key": "mode", "label": "모드", "value_type": "choice", "choices": None}
+            ],
+        }
+        refused = client.post("/api/test-types", json=broken, headers=admin_headers)
+        assert refused.status_code == 422
+        assert "보기" in refused.json()["error"]["message"]
+
+    def test_보기와_차례를_돌려준다(
+        self, client: TestClient, admin_headers: dict[str, str]
+    ) -> None:
+        made = client.post(
+            "/api/test-types",
+            json={
+                **SHEAR,
+                "sort_order": 70,
+                "conditions": [
+                    {
+                        "key": "mode",
+                        "label": "모드",
+                        "value_type": "choice",
+                        "choices": [" 인장", "전단", "인장", ""],
+                    }
+                ],
+            },
+            headers=admin_headers,
+        )
+        assert made.status_code == 201, made.text
+        listed = current_definition(client, admin_headers, "shear")
+        assert listed["sort_order"] == 70
+        assert listed["conditions"][0]["choices"] == ["인장", "전단"]
+
+    def test_배포가_잃은_기본_보기를_되살린다(self, db: Session) -> None:
+        ensure_builtin_test_types(db)
+        db.commit()
+        dma = db.scalar(select(TypeRow).where(TypeRow.key == "dma_sweep"))
+        assert dma is not None
+        field = db.scalar(
+            select(TestConditionField).where(
+                TestConditionField.test_type_id == dma.id,
+                TestConditionField.key == "deformation_mode",
+            )
+        )
+        assert field is not None and field.choices
+        kept = list(field.choices)
+        field.choices = None
+        db.commit()
+
+        assert "dma_sweep" in refresh_builtin_test_types(db)
+        db.commit()
+        db.refresh(field)
+        assert field.choices == kept

@@ -154,6 +154,62 @@ class Test경고만_한다:
         assert deck.status_code == 200, deck.text
         assert f"실측이 아닌 곡선: {restored.record_name}" in deck.text
 
+    def test_카드를_만든_뒤_출처를_고쳐도_카드_덱_계보에_선다(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        db: Session,
+        steel: dict[str, Any],
+    ) -> None:
+        """2026-11-28 전반 점검: 경고는 카드를 만들 때 한 번 찍혀, ADR 0096 의 흐름(곡선 점검 →
+        출처를 고침) 뒤에도 기존 카드 · 덱 머리 · 계보에 안 섰다. 거꾸로 실측으로 되돌리면
+        사라진다."""
+        runs = [_run(client, admin_headers, db, steel["id"]) for _ in range(2)]
+        for run_id in runs:
+            _process(client, admin_headers, run_id)
+        made = client.post(
+            "/api/fitting/cards",
+            json={
+                "material_id": steel["id"],
+                "test_type_key": "tensile",
+                "orientation": "MD",
+                "label": "나중에 고친 출처",
+            },
+            headers=admin_headers,
+        )
+        assert made.status_code == 201, made.text
+        card_id = made.json()["id"]
+        assert not made.json()["source"].get("warnings")
+        fixed = client.patch(
+            f"/api/test-runs/{runs[0]}",
+            json={"curve_origin": "deck_restored"},
+            headers=admin_headers,
+        )
+        assert fixed.status_code == 200, fixed.text
+        name = fixed.json()["record_name"]
+
+        card = client.get(f"/api/fitting/cards/{card_id}", headers=admin_headers).json()
+        assert [(one["record_name"], one["label"]) for one in card["source"]["warnings"]] == [
+            (name, "실측이 아닌 곡선")
+        ]
+        deck = client.get(
+            f"/api/fitting/cards/{card_id}/export?format=dyna", headers=admin_headers
+        )
+        assert f"실측이 아닌 곡선: {name}" in deck.text
+        lineage = client.get(
+            f"/api/fitting/cards/{card_id}/lineage", headers=admin_headers
+        ).json()
+        origins = {one["name"]: one["curve_origin"] for one in lineage["test_runs"]}
+        assert origins[name] == "deck_restored"
+
+        client.patch(
+            f"/api/test-runs/{runs[0]}",
+            json={"curve_origin": "measured"},
+            headers=admin_headers,
+        )
+        again = client.get(f"/api/fitting/cards/{card_id}", headers=admin_headers).json()
+        assert not again["source"]["warnings"]
+
 
 class Test곡선_점검:
     def test_잰_공칭_곡선은_nominal_이고_출처와_어긋나면_말한다(

@@ -145,6 +145,21 @@ describe('시편 치수', () => {
     expect(saveDimensions.mock.calls[0][1].gauge_length).toBeCloseTo(0.0498, 10)
   })
 
+  it('숫자로 못 읽는 치수가 있으면 아무것도 보내지 않고 그 칸을 댄다', async () => {
+    // 2026-11-28: 「12,4」 는 그 칸만 빠진 채 잰 치수를 통째로 갈아 끼워, 직경이 말없이 지워졌다.
+    const user = userEvent.setup()
+    show()
+    const diameter = await screen.findByLabelText<HTMLInputElement>(/직경/)
+    expect(diameter).toHaveValue('12.48')
+    await user.clear(diameter)
+    await user.type(diameter, '12,4')
+    await user.click(screen.getByRole('button', { name: '저장' }))
+
+    expect(await screen.findByText(/숫자로 읽지 못한 칸.*직경/)).toBeInTheDocument()
+    expect(saveDimensions).not.toHaveBeenCalled()
+    expect(updateSpecimen).not.toHaveBeenCalled()
+  })
+
   it('단위가 의심되면 저장 뒤에도 창을 닫지 않고 그 경고를 비율 경고와 따로 보인다', async () => {
     // 2026-11-14(VOC 41c) — 두께 30 µm 를 넣고 저장하면 창이 닫혀 경고를 못 봤고, 다시 열면
     // 「규격 비율 위반 — 보고서에 적으라」 상자에 섞여 고칠 일로 안 읽혔다.

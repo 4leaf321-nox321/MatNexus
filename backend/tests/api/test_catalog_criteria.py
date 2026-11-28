@@ -209,3 +209,102 @@ class Test재질:
         db.commit()
         linked = _criteria(client, admin_headers, material_id=str(own.id)).json()
         assert linked["rows"] and linked["materials"][0]["id"] == str(steel.id)
+
+
+class Test전반_점검:
+    """2026-11-28 전반 점검 — 원문에 없는 범위 · 다른 양이 대표로 서던 것."""
+
+    def _rows(
+        self,
+        db: Session,
+        client: TestClient,
+        headers: dict[str, str],
+        values: list[tuple[float, dict[str, Any], str | None]],
+    ) -> list[dict[str, Any]]:
+        from app.modules.catalog.models import CatalogSource
+
+        db.add(
+            CatalogDefinition(
+                mt_id=921001,
+                key="mechanical.yield_strength",
+                name="항복강도",
+                domain="mechanical",
+                si_unit="Pa",
+                value_type="numeric",
+            )
+        )
+        material = CatalogMaterial(mt_id=921010, name="짝 시험강", category="metal")
+        sources = {name: CatalogSource(kind="journal", title=name) for name in ("A", "B", "C")}
+        db.add_all([material, *sources.values()])
+        db.flush()
+        for index, (number, conditions, source) in enumerate(values):
+            db.add(
+                CatalogValue(
+                    mt_id=921100 + index,
+                    material_id=material.id,
+                    property_key="mechanical.yield_strength",
+                    value_num=number,
+                    unit="Pa",
+                    quality_tier=1 if source == "B" else 2,
+                    conditions={"temperature_k": ROOM, **conditions},
+                    source_id=sources[source].id if source else None,
+                )
+            )
+        db.commit()
+        got = _criteria(client, headers, catalog_material_id=str(material.id))
+        assert got.status_code == 200, got.text
+        rows: list[dict[str, Any]] = got.json()["rows"]
+        return rows
+
+    def test_하한_상한은_같은_출처의_짝을_먼저(
+        self, client: TestClient, db: Session, admin_headers: dict[str, str]
+    ) -> None:
+        (row,) = self._rows(
+            db,
+            client,
+            admin_headers,
+            [
+                (550e6, {}, "C"),
+                (400e6, {"bound": "lower"}, "A"),
+                (700e6, {"bound": "upper"}, "A"),
+                # 규격 B 의 보증 하한 — 등급은 더 좋지만 A 의 범위와 짝이 아니다.
+                (355e6, {"value_type": "minimum (guaranteed spec floor)"}, "B"),
+            ],
+        )
+        assert row["lower"]["value_si"] == pytest.approx(400e6)
+        assert row["upper"]["value_si"] == pytest.approx(700e6)
+        assert row["others"] == 1
+        assert "출처가 다르다" not in (row["caveat"] or "")
+
+    def test_짝이_없으면_출처가_다르다고_말한다(
+        self, client: TestClient, db: Session, admin_headers: dict[str, str]
+    ) -> None:
+        (row,) = self._rows(
+            db,
+            client,
+            admin_headers,
+            [(355e6, {"bound": "lower"}, "B"), (700e6, {"bound": "upper"}, "A")],
+        )
+        assert row["lower"]["value_si"] == pytest.approx(355e6)
+        assert row["upper"]["value_si"] == pytest.approx(700e6)
+        assert "하한과 상한의 출처가 다르다" in row["caveat"]
+
+    def test_평균이_아닌_통계량은_따로_줄을_세운다(
+        self, client: TestClient, db: Session, admin_headers: dict[str, str]
+    ) -> None:
+        weibull = "3P-Weibull minimum (safe) life parameter alpha"
+        rows = self._rows(
+            db,
+            client,
+            admin_headers,
+            [
+                (500e6, {"statistic": "mean of 5 specimens"}, "A"),
+                (300e6, {"statistic": weibull}, "A"),
+            ],
+        )
+        by_statistic = {row["conditions"].get("statistic"): row for row in rows}
+        assert set(by_statistic) == {None, weibull}
+        assert by_statistic[None]["representative"]["value_si"] == pytest.approx(500e6)
+        odd = by_statistic[weibull]
+        assert odd["representative"]["value_si"] == pytest.approx(300e6)
+        assert "대표값이 아닌 통계량" in odd["caveat"]

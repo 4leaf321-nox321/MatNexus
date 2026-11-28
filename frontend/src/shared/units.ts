@@ -193,6 +193,25 @@ export function fromDisplay(
 }
 
 /**
+ * 숫자 칸 가운데 **숫자로 못 읽는 칸의 이름** — 비운 칸은 「안 적음」 이라 넣지 않는다.
+ *
+ * 숫자 칸은 글자 칸(`inputMode="decimal"`)이라 「0,3」 · 「1.2mm」 를 칠 수 있다. 그대로
+ * `Number()` 를 거치면 `NaN` 이 되고, `JSON.stringify` 가 그것을 `null` 로 보내 **서버의 값이
+ * 지워진 채 「저장했다」 로 닫혔다**(2026-11-28 전반 점검: 밀도 · 푸아송비 · 두께 · 시편 치수).
+ * 저장하기 전에 이것으로 막는다. 「0,3」 을 0.3 으로 짐작하지 않는다 — 「1,000」 과 갈리지 않는다.
+ */
+export function unreadableNumbers(fields: [label: string, text: string][]): string[] {
+  return fields
+    .filter(([, text]) => text.trim() !== '' && !Number.isFinite(Number(text.trim())))
+    .map(([label]) => label)
+}
+
+/** `unreadableNumbers` 가 찾은 칸을 사람에게 — 무엇을 고치면 되는지까지. */
+export function unreadableMessage(labels: string[]): string {
+  return `숫자로 읽지 못한 칸이 있어 저장하지 않았습니다: ${labels.join(' · ')}. 소수점은 「.」 으로 적고 단위는 빼 주세요(예: 0.3).`
+}
+
+/**
  * SI 값을 **편집 상자에 넣을 표시 문자열로.** 비었으면 빈 문자열.
  *
  * `7850 × 1e-12` 는 `7.8500000000000005e-9` 처럼 부동소수 꼬리를 단다. 그대로 상자에 넣으면

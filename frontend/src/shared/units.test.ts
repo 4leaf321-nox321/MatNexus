@@ -7,7 +7,7 @@
 
 import { describe, expect, it } from 'vitest'
 
-import { DIMENSIONS, SIGNIFICANT_DIGITS, SI_BY_DIMENSION, UNITS_BY_DIMENSION, axisLabel, conditionUnits, display, formatCondition, formatScalar, formatSpan, formatValue, fromDisplay, significant, spanToDisplay, toDisplay } from '@/shared/units'
+import { DIMENSIONS, SIGNIFICANT_DIGITS, SI_BY_DIMENSION, UNITS_BY_DIMENSION, axisLabel, conditionUnits, display, formatCondition, formatScalar, formatSpan, formatValue, fromDisplay, significant, spanToDisplay, toDisplay, unreadableNumbers } from '@/shared/units'
 
 describe('저장 단위와 표시 단위', () => {
   it('저장은 SI, 표시는 실무 단위', () => {
@@ -236,5 +236,20 @@ describe('선언 물성 점의 조건 글', () => {
     expect(formatCondition({ wavelength_m: 589e-9 })).toBe('589 nm')
     expect(formatCondition({ temperature_k: 296.15 })).toBe(`23 ${display('K', 'temperature').unit}`)
     expect(formatCondition({})).toBeNull()
+  })
+})
+
+describe('숫자 칸 읽기', () => {
+  it('비운 칸은 「안 적음」 이고, 숫자가 아닌 글자만 댄다', () => {
+    // 2026-11-28: 「0,3」 이 NaN → null 로 가서 서버 값이 지워졌다.
+    expect(
+      unreadableNumbers([
+        ['밀도', '7.85e-9'],
+        ['푸아송비', '0,3'],
+        ['두께', ''],
+        ['폭', ' 1.2mm '],
+        ['길이', ' 12 '],
+      ])
+    ).toEqual(['푸아송비', '폭'])
   })
 })

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 from sqlalchemy import select
@@ -207,12 +208,12 @@ def declared_scalars(db: Session, run: TestRun) -> list[processing.Scalar]:
 
     given: list[processing.Scalar] = []
     keys = declared_keys(db)
+    temperature_k = run_temperature_k(run)
     for row in material.declared_properties or []:
         found = keys.get(str(row.get("item")))
         if found is None:
             continue
         key, si_unit = found.key, found.si_unit
-        # **대푯값은 첫 점이다.** 온도를 타는 값이면 가장 낮은 온도(대개 상온)다.
         points = [
             point
             for point in (row.get("points") or [])
@@ -220,15 +221,40 @@ def declared_scalars(db: Session, run: TestRun) -> list[processing.Scalar]:
         ]
         if not points:
             continue
+        # **시험 온도에 가장 가까운 점**(2026-11-28 전반 점검). 전에는 첫 점(가장 낮은
+        # 온도)이라 23 · 80 ℃ 로 적은 재료의 80 ℃ 시험에 23 ℃ 의 E 가 들어가 0.2 % 항복 ·
+        # 진소성변형률 · 덱까지 경고 없이 틀렸다. 온도가 여럿이면 어느 온도 값인지 라벨에
+        # 적는다.
+        point = nearest_point(points, temperature_k)
+        label = f"재료에 적은 {row.get('item')}"
+        if len(points) > 1:
+            celsius = float(point.get("temperature_k") or ROOM_K) - 273.15
+            label += f" ({celsius:g} ℃ 값)"
         given.append(
-            processing.Scalar(
-                f"declared_{key}",
-                f"재료에 적은 {row.get('item')}",
-                float(points[0]["value_si"]),
-                si_unit,
-            )
+            processing.Scalar(f"declared_{key}", label, float(point["value_si"]), si_unit)
         )
     return given
+
+
+#: 시험 온도를 안 적은 시험은 상온으로 본다 — 선언 점의 온도를 안 적은 것도 같다.
+ROOM_K = 293.15
+
+
+def run_temperature_k(run: TestRun) -> float:
+    """시험 조건의 온도(K). 안 적었으면 상온."""
+    temperature = (run.conditions or {}).get("temperature")
+    return float(temperature) if isinstance(temperature, int | float) else ROOM_K
+
+
+def nearest_point(
+    points: Sequence[Mapping[str, Any]], temperature_k: float
+) -> Mapping[str, Any]:
+    """선언 점 가운데 **시험 온도에 가장 가까운** 것 — 같으면 앞의 것(낮은 온도). 빈 목록은
+    부르는 쪽이 거른다."""
+    return min(
+        points,
+        key=lambda one: abs(float(one.get("temperature_k") or ROOM_K) - temperature_k),
+    )
 
 
 def measures_shear_channels(db: Session, run: TestRun) -> bool:

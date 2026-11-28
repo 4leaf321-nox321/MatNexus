@@ -86,6 +86,56 @@ def test_세_세계가_한_물성_아래_모인다(
     assert counts["measured"] == 1 and counts["catalog"] == 1
 
 
+def test_MPa_로_만든_정의의_문헌_값도_SI_로_선다(
+    client: TestClient,
+    db: Session,
+    admin_headers: dict[str, str],
+    workspace: Workspace,
+    yield_def: CatalogDefinition,
+) -> None:
+    """2026-11-28 전반 점검: 문헌 값을 정의의 단위(MPa) 숫자 그대로 `value_si` 에 넣어, 같은
+    줄의 사내 값(Pa)과 10⁶ 배 어긋났다. 줄 단위도 SI 기호로 맞춘다."""
+    from app.modules.catalog.models import CatalogSource, CatalogValue
+
+    material = _measured(db, workspace, name="MAP_MPA", temperature_k=296.15, values=[1.0])
+    db.add(
+        CatalogDefinition(
+            key="local.mechanical.e_mpa_map",
+            domain="mechanical",
+            name="시험용 MPa 탄성률",
+            si_unit="MPa",
+            value_type="numeric",
+        )
+    )
+    owner = CatalogMaterial(name="MPA_LIT", category="metal")
+    paper = CatalogSource(kind="journal", title="MPa 로 적은 논문")
+    db.add_all([owner, paper])
+    db.flush()
+    db.add(
+        CatalogValue(
+            material_id=owner.id,
+            property_key="local.mechanical.e_mpa_map",
+            value_num=210000.0,
+            unit="MPa",
+            quality_tier=2,
+            source_id=paper.id,
+            method="measured",
+        )
+    )
+    db.add(CatalogLink(material_id=material.id, catalog_material_id=owner.id))
+    db.commit()
+
+    rows = {
+        one["key"]: one for one in _fetch(client, admin_headers, material.id)["properties"]
+    }
+    row = rows["local.mechanical.e_mpa_map"]
+    assert row["si_unit"] == "Pa"
+    (entry,) = row["entries"]
+    assert entry["value_si"] == pytest.approx(2.1e11)
+    # SI 로 만든 정의는 표기를 그대로 둔다.
+    assert rows[KEY]["si_unit"] == "Pa"
+
+
 def test_아무것도_없는_재료는_빈_지도를_준다(
     client: TestClient, db: Session, admin_headers: dict[str, str]
 ) -> None:

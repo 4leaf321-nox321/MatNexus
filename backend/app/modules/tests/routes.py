@@ -256,6 +256,7 @@ def _type_out(
         max_upload_bytes_effective=(
             test_type.max_upload_bytes or get_settings().max_upload_bytes
         ),
+        sort_order=test_type.sort_order,
         revision=test_type.revision,
         channels=[
             TestChannelOut(
@@ -633,6 +634,7 @@ def list_test_types(
             is_active=t.is_active,
             max_upload_bytes=t.max_upload_bytes,
             max_upload_bytes_effective=t.max_upload_bytes or fallback,
+            sort_order=t.sort_order,
             revision=t.revision,
             channels=[
                 TestChannelOut(

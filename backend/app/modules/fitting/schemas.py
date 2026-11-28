@@ -1305,7 +1305,7 @@ class BomDeckRowOut(BaseModel):
     catalog_material_id: uuid.UUID | None = None
     catalog_material_name: str | None = None
     curve_origin: str | None = None
-    """문헌 줄의 곡선 출처 — `measured` · `fitted` · `synthetic` ·
+    """문헌 줄의 곡선 출처 — `measured` · `digitized`(그림에서 읽음) · `fitted` · `synthetic` ·
     없음(`litdeck.curve_origin`)."""
     fallback: Literal["elastic", "yield_from_uts"] | None = None
     kept: dict[str, float] = {}
@@ -1330,6 +1330,8 @@ class BomDeckOut(BaseModel):
     """**문헌 실측 곡선**으로 실린 부품 수(2026-11-08) — 응력-변형률 한 벌을 소성 표로 옮겼거나
     고무의 그 곡선에 초탄성 식을 맞춘 줄. 「곡선 합성」 을 켰어도 잰 곡선을 썼으면 여기로
     센다 — 합성으로 세면 사람은 실측을 지어낸 것으로 읽는다."""
+    digitized_curve_count: int = 0
+    """**그림에서 읽은 문헌 곡선**으로 실린 부품 수(2026-11-28) — 실측 수에 넣지 않는다."""
     literature_format: str | None = None
     """문헌 줄에 쓴 형식 — 비워 보냈으면 서버가 고른 것이다."""
     rows: list[BomDeckRowOut] = []
@@ -1427,6 +1429,9 @@ class LineageRunOut(BaseModel):
     """그 시험의 채택 결과 — 카드는 이 결과의 값으로 만들어졌다(만든 뒤 바뀌었을 수 있다)."""
     deleted: bool = False
     """지워졌거나 찾을 수 없는 시험 — 근거가 휴지통에 있다."""
+    curve_origin: str | None = None
+    """그 시험의 **지금** 곡선 출처(`measured` · `digitized` · `deck_restored` ·
+    `synthetic`)."""
 
 
 class LineageValueOut(BaseModel):

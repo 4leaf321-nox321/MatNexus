@@ -531,12 +531,13 @@ def assemble(
         # 있으면 그것을 진응력 · 진소성변형률 표로 — 「곡선 합성」 을 안 켜도 쓴다(지어낸 것이
         # 아니다).
         # 고무 곡선은 소성 표로 옮기지 않는다 — 고무는 위에서 초탄성으로 간다.
-        measured, said = literature_curves.measured_plastic(
+        measured, said, origin = literature_curves.measured_plastic(
             db, material, elastic.get("youngs_modulus")
         )
         provenance.extend(said)
         if measured is not None:
-            blocks[SYNTHETIC_BLOCK] = {"rows": measured, "origin": "measured"}
+            # 그림에서 읽은 곡선은 `digitized` — 기계가 읽는 칸도 실측이라 하지 않는다.
+            blocks[SYNTHETIC_BLOCK] = {"rows": measured, "origin": origin}
         elif said:
             # 곡선은 있는데 못 쓴 까닭 — 합성마저 안 되면 이것이 더 정확한 말이다.
             unused_curve = said[0] + " "
@@ -555,7 +556,8 @@ def assemble(
 
 def curve_origin(deck: export.Deck) -> str | None:
     """이 덱의 곡선(소성 표 · 고무의 초탄성)이 어디서 왔나 — `measured`(문헌 실측 곡선) ·
-    `fitted`(그 곡선에 맞춘 초탄성) · `synthetic`(스칼라로 지음) · None(곡선 없음 · 출판된 벌).
+    `digitized`(그림에서 읽은 문헌 곡선) · `fitted`(그 곡선에 맞춘 초탄성) ·
+    `synthetic`(스칼라로 지음) · None(곡선 없음 · 출판된 벌).
 
     BOM 이 줄을 셀 때 쓴다 — 「곡선 합성」 을 켠 줄이라고 다 합성이 아니다. 잰 곡선을 쓴 줄을
     「합성 곡선」 으로 세면 사람은 실측을 지어낸 것으로 읽는다.
@@ -564,6 +566,7 @@ def curve_origin(deck: export.Deck) -> str | None:
         found = deck.blocks.get(block)
         if isinstance(found, dict) and found.get("origin") in (
             "measured",
+            "digitized",
             "fitted",
             "synthetic",
         ):

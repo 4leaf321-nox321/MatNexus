@@ -292,7 +292,8 @@ BUILTIN_TEST_TYPES: list[dict[str, Any]] = [
 
 
 def refresh_builtin_test_types(db: Session) -> list[str]:
-    """이미 있는 기본 시험 종류에 **빠진 채널·조건**을 더한다. 있는 것은 안 건드린다.
+    """이미 있는 기본 시험 종류에 **빠진 채널·조건**을 더한다. 있는 것은 안 건드린다 — 보기를
+    잃은 「선택」 조건에 보기를 되살리는 것만 예외다.
 
     `ensure` 는 종류가 있으면 통째로 건너뛴다 — 라벨·정렬은 관리자 것이라 옳다.
     그런데 코드가 채널을 더하면(예: DMA 의 위상각·복소 탄성률) 기존 DB 는 그것을
@@ -336,6 +337,24 @@ def refresh_builtin_test_types(db: Session) -> list[str]:
         for order, condition in enumerate(spec["conditions"]):
             key, label, value_type, dimension, si_unit, choices, required = condition
             if key in have_conditions:
+                # **잃은 보기는 되살린다**(2026-11-28). 편집 창이 보기를 늘 `null` 로 보내,
+                # 관리자가 라벨만 고쳐 저장해도 DMA 「변형 모드」 의 보기가 지워졌다 — 보기가
+                # 빈 「선택」 조건은 어떤 값도 받지 않아 업로드가 막힌다. 관리자가 고친 보기는
+                # 안 건드린다.
+                field = db.scalar(
+                    select(TestConditionField).where(
+                        TestConditionField.test_type_id == test_type.id,
+                        TestConditionField.key == key,
+                    )
+                )
+                if (
+                    field is not None
+                    and choices
+                    and field.value_type == "choice"
+                    and not field.choices
+                ):
+                    field.choices = list(choices)
+                    touched = True
                 continue
             db.add(
                 TestConditionField(

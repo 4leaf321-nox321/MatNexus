@@ -323,24 +323,36 @@ def fitted_hyperelastic(
 
 def measured_plastic(
     db: Session, material: CatalogMaterial, youngs_modulus: Any
-) -> tuple[list[dict[str, float]] | None, list[str]]:
-    """재료의 인장 응력-변형률 곡선 → *MAT_024 소성 표와 각주. 곡선이 없으면 `(None, [])`.
+) -> tuple[list[dict[str, float]] | None, list[str], str]:
+    """재료의 인장 응력-변형률 곡선 → *MAT_024 소성 표 · 각주 · 곡선 출처. 곡선이 없으면
+    `(None, [], "measured")`.
 
     E 는 **카드의 탄성 블록이 쓰는 그 값**을 받는다 — 곡선의 기울기로 따로 재지 않는다.
+    셋째는 고른 곡선의 출처 — `digitized`(그림에서 읽음) 아니면 `measured`. BOM 이 줄의 곡선
+    출처로 싣는다(2026-11-28 전반 점검: 각주만 「그림에서 읽음」 이고 칸은 실측이었다).
     """
     found = curves(db, material.id, modes=("tension",))
     if not found:
-        return None, []
+        return None, [], "measured"
     chosen = found[0]
+    origin = "digitized" if chosen.method == "digitized" else "measured"
     if not isinstance(youngs_modulus, int | float) or youngs_modulus <= 0:
-        return None, [
-            f"문헌 곡선 「{chosen.label}」 이 있지만 탄성계수가 없어 소성 표로 옮기지 "
-            "못했습니다 — "
-            "진소성변형률은 E 로 탄성 몫을 빼야 나옵니다."
-        ]
+        return (
+            None,
+            [
+                f"문헌 곡선 「{chosen.label}」 이 있지만 탄성계수가 없어 소성 표로 옮기지 "
+                "못했습니다 — "
+                "진소성변형률은 E 로 탄성 몫을 빼야 나옵니다."
+            ],
+            origin,
+        )
     made = plastic_table.from_nominal(chosen.strain, chosen.stress, float(youngs_modulus))
     if isinstance(made, str):
-        return None, [f"문헌 곡선 「{chosen.label}」 을 소성 표로 옮기지 않았습니다 — {made}"]
+        return (
+            None,
+            [f"문헌 곡선 「{chosen.label}」 을 소성 표로 옮기지 않았습니다 — {made}"],
+            origin,
+        )
     said = [
         f"소성 표 = {chosen.kind_text} 「{chosen.label}」({chosen.span}) — {chosen.cite} "
         f"[{chosen.tier_text}]. 공칭 → 진응력 · 진소성변형률 {len(made.rows)}줄, "
@@ -362,4 +374,4 @@ def measured_plastic(
             "원문을 확인하세요."
         )
     said.extend(_rest(found[1:]))
-    return [dict(one) for one in made.rows], said
+    return [dict(one) for one in made.rows], said, origin

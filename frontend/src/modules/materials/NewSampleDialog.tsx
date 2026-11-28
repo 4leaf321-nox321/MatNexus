@@ -19,7 +19,7 @@
 import { useEffect, useState } from 'react'
 
 import { DENSITY_UNIT, materialsApi } from '@/modules/materials/api'
-import { editableText } from '@/shared/units'
+import { editableText, unreadableMessage, unreadableNumbers } from '@/shared/units'
 import type { Sample } from '@/modules/materials/api'
 import { EMPTY_SAMPLE, SampleFields, samplePayload } from '@/modules/materials/SampleFields'
 import type { SampleForm } from '@/modules/materials/SampleFields'
@@ -121,6 +121,12 @@ export function NewSampleDialog({ materialId, open, onClose, onCreated }: Props)
 
   async function submit() {
     if (!materialId) return
+    // 숫자로 못 읽는 밀도를 말없이 빼고 만들지 않는다(2026-11-28, 수정 창과 같은 규칙).
+    const unreadable = unreadableNumbers([['밀도', form.density]])
+    if (unreadable.length > 0) {
+      setError(new Error(unreadableMessage(unreadable)))
+      return
+    }
     setSaving(true)
     setError(null)
     try {

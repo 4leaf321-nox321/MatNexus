@@ -50,6 +50,7 @@ const TYPE = {
   is_active: true,
   max_upload_bytes: null,
   max_upload_bytes_effective: 52428800,
+  sort_order: 0,
   revision: 7,
   run_count: 0,
   owner_workspace_slug: null,
@@ -92,6 +93,38 @@ describe('시험 종류 편집기', () => {
     await waitFor(() => expect(updateType).toHaveBeenCalled())
     const [, payload] = updateType.mock.calls[0] as [string, Record<string, unknown>]
     expect(payload.expected_revision).toBe(7)
+  })
+
+  it('라벨만 고쳐도 「선택」 조건의 보기와 종류의 차례를 그대로 돌려보낸다', async () => {
+    // 2026-11-28: 보기를 늘 null 로, 차례를 늘 0 으로 보내 DMA 「변형 모드」 의 보기가 지워졌다.
+    const dma = {
+      ...TYPE,
+      key: 'dma_sweep',
+      sort_order: 40,
+      conditions: [
+        {
+          key: 'deformation_mode',
+          label: '변형 모드',
+          value_type: 'choice',
+          dimension: null,
+          si_unit: null,
+          choices: ['인장', '전단 샌드위치'],
+          is_required: false,
+          sort_order: 0,
+          canonical_key: null,
+        },
+      ],
+    }
+    render(<TestTypeEditor type={dma} open onSaved={vi.fn()} onClose={vi.fn()} />)
+    expect(await screen.findByLabelText('deformation_mode 보기')).toHaveValue('인장, 전단 샌드위치')
+    await save()
+    await waitFor(() => expect(updateType).toHaveBeenCalled())
+    const [, payload] = updateType.mock.calls[0] as [
+      string,
+      { sort_order: number; conditions: { choices: string[] | null }[] },
+    ]
+    expect(payload.sort_order).toBe(40)
+    expect(payload.conditions[0].choices).toEqual(['인장', '전단 샌드위치'])
   })
 
   it('충돌하면 서버가 적어 보낸 말을 그대로 보인다', async () => {

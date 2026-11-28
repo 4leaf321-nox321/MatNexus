@@ -175,6 +175,18 @@ class TestGlassTransition:
             )
         assert "떨어지는 지점이 없습니다" in str(caught.value)
 
+    @pytest.mark.parametrize("method", ["loss_peak", "tan_delta_peak"])
+    def test_빈_칸_하나가_피크가_되지_않는다(self, method: str) -> None:
+        """2026-11-28 전반 점검: `np.argmax` 는 NaN 자리를 돌려줘, 손실 탄성률 칸 하나가 빈
+        행이 Tg 가 됐다. 빈 행은 빼고 찾고, 뺐다고 말한다."""
+        sweep = {key: list(values) for key, values in self.SWEEP.items()}
+        sweep["loss_modulus"][1] = math.nan
+        sweep["tan_delta"][1] = math.nan
+        result = run("dma.glass_transition", frame(**sweep), method=method)
+        value = next(s.value for s in result.scalars if s.key == "glass_transition")
+        assert value == pytest.approx(320.0 if method == "loss_peak" else 330.0)
+        assert any("값이 빈 행 1개" in note for note in result.notes)
+
 
 def _log_sweep(corner: float = 300.0) -> Frame:
     """log E′ 가 꺾인 직선 셋 — **답을 안다.** 유리 영역 기울기 -0.002/K, `corner` 부터
@@ -311,6 +323,19 @@ class Test선형점탄성_탄성률:
         # 앞 네 점이 5 % 안에 있다 — 그 평균.
         assert values["youngs_modulus"] == pytest.approx(1.1968e9, rel=1e-3)
         assert values["lve_point_count"] == 4
+
+    def test_빈_칸이_있어도_평균이_NaN_이_되지_않는다(self) -> None:
+        """2026-11-28: 빈 칸 하나에 평탄 높이가 NaN 이 되어 모든 점이 선형으로 세어졌다."""
+        storage = list(self.STORAGE)
+        storage[5] = math.nan
+        result = run(
+            "dma.lve_modulus",
+            frame(oscillation_strain=self.STRAIN, storage_modulus=storage),
+        )
+        values = {one.key: one.value for one in result.scalars}
+        assert values["youngs_modulus"] == pytest.approx(1.1968e9, rel=1e-3)
+        assert values["lve_point_count"] == 4
+        assert any("값이 빈 행 1개" in note for note in result.notes)
 
     def test_선형_한계를_함께_낸다(self) -> None:
         """**이보다 크게 흔들면 그 값은 선형이 아니다.** 값만 주고 한계를 안

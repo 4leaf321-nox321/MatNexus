@@ -2398,6 +2398,11 @@
             "title": "Card Count",
             "type": "integer"
           },
+          "digitized_curve_count": {
+            "default": 0,
+            "title": "Digitized Curve Count",
+            "type": "integer"
+          },
           "fallbacks": {
             "default": [],
             "items": {
@@ -21008,6 +21013,17 @@
             ],
             "title": "Code"
           },
+          "curve_origin": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Curve Origin"
+          },
           "deleted": {
             "default": false,
             "title": "Deleted",
@@ -39571,6 +39587,11 @@
           },
           "run_count": {
             "title": "Run Count",
+            "type": "integer"
+          },
+          "sort_order": {
+            "default": 0,
+            "title": "Sort Order",
             "type": "integer"
           }
         },

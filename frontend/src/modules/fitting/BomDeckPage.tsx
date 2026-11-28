@@ -408,6 +408,9 @@ export function BomDeck() {
                 {/* 잰 곡선과 지은 곡선을 갈라 센다 — 실측을 「합성」 으로 세면 지어낸 것으로 읽힌다. */}
                 {(built.measured_curve_count ?? 0) > 0 &&
                   ` · 문헌 실측 곡선 ${built.measured_curve_count}`}
+                {/* 그림에서 읽은 곡선은 실측에 넣지 않는다(2026-11-28). */}
+                {(built.digitized_curve_count ?? 0) > 0 &&
+                  ` · 그림에서 읽은 곡선 ${built.digitized_curve_count}`}
                 {built.synthetic_count > 0 && ` · 합성 곡선 ${built.synthetic_count}`}
                 {built.skipped.length > 0 && ` · 건너뜀 ${built.skipped.length}`}
                 {(built.fallbacks?.length ?? 0) > 0 && ` · 소성 없이 ${built.fallbacks?.length}`}

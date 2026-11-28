@@ -3035,6 +3035,17 @@ async def get_test_run(ctx: Context, test_run_id: str) -> dict[str, Any]:
     if run.get("specimen_id"):
         specimen = _specimen_brief(await _get(ctx, f"/specimens/{run['specimen_id']}"))
     results = await _get(ctx, "/processing/results", {"test_run_id": test_run_id})
+    summary = [
+        {
+            "key": one.get("key"),
+            "label": one.get("label"),
+            "value": one.get("value"),
+            **({"text": one["text"]} if one.get("text") else {}),
+            "unit": one.get("si_unit"),
+            "source": one.get("source"),
+        }
+        for one in (run.get("summary") or [])[:40]
+    ]
     scalars: list[dict[str, Any]] = []
     adopted_label = None
     adopted_result_id = None
@@ -3087,11 +3098,18 @@ async def get_test_run(ctx: Context, test_run_id: str) -> dict[str, Any]:
         # `preview_formula(result_id=…)` 가 받는 손잡이 — 식을 실제 곡선에 돌려 볼 때.
         "adopted_result_id": adopted_result_id,
         "measured_values_si": scalars,
+        # **장비 · 표가 준 요약값**(2026-11-28 전반 점검) — 표로 넣은 시험(`imported`)은 값이 여기에만
+        # 있고 묶음 · 카드가 이것을 쓴다. 전에는 버리고 「물성이 정해지지 않았다」 고 답했다.
+        **({"summary_values_si": summary} if summary else {}),
         **(
             # **못 읽은 것과 없는 것은 다르다**(2026-11-15 전반 점검) — 결과 읽기가 실패해도
             # 「채택 결과가 없다」 고 답했다.
             {"results_error": results["error"], "caveat": "처리 결과를 읽지 못했다 — 「없다」 가 아니다"}
             if isinstance(results, dict) and "error" in results
+            else {
+                "caveat": "표로 넣은 시험이다 — 처리 결과가 없고 값은 summary_values_si 의 요약값이다"
+            }
+            if not scalars and summary and run.get("status") == "imported"
             else {"caveat": "채택된 처리 결과가 없다 — 이 시험의 물성은 아직 정해지지 않았다"}
             if not scalars
             else {}
@@ -3279,6 +3297,24 @@ def _bom_row(one: dict[str, Any]) -> dict[str, Any]:
         "kept",
     )
     return {key: one[key] for key in keys if one.get(key) not in (None, [], {})}
+
+
+#: 덱 안내를 대화에 싣는 상한 — 줄이 수백 개면 안내만으로 대화가 찬다.
+DECK_NOTES_MAX = 20
+
+
+def _deck_notes(notes: list[str]) -> dict[str, Any]:
+    """덱 안내 — **받은 덱 값에 관한 것은 자르지 않는다**(2026-11-28 전반 점검).
+
+    「받은 덱에 없는 MID 라 MatNexus 의 값으로 냈다」 는 백엔드가 맨 끝에 붙여, 앞에서 20개로
+    자르면 그것부터 사라졌다(ADR 0093 「없는 MID 는 알린다」). 그 밖의 안내는 상한까지 싣고
+    뺀 수를 말한다."""
+    deck = [one for one in notes if "받은 덱" in one]
+    rest = [one for one in notes if "받은 덱" not in one]
+    room = max(DECK_NOTES_MAX - len(deck), 0)
+    shown = rest[:room] + deck
+    dropped = len(notes) - len(shown)
+    return {"notes": shown, **({"notes_dropped": dropped} if dropped else {})}
 
 
 def _deck_body(text: str, include_text: bool) -> dict[str, Any]:
@@ -3505,7 +3541,7 @@ async def build_deck(
         # 줄마다 무엇으로 나갔고 어디서 왔나 — 덱 MID 에서 카드 · 재료 · 시험으로(계보).
         "rows": [_bom_row(one) for one in got.get("rows") or []],
         # 백엔드의 안내(네킹 · 합성 · 받은 덱 값 · 온도 표) — 전에는 버렸다.
-        "notes": (got.get("notes") or [])[:20],
+        **_deck_notes(got.get("notes") or []),
         # **기본은 머리(출처 각주)만이다.** 수백 줄이면 대화가 그것으로 찬다.
         "header": "\n".join(
             line for line in text.splitlines()[:40] if line.startswith(("$", "*", "#", "/"))
@@ -5956,7 +5992,8 @@ async def delete_catalog_series(
         points = await _get(ctx, f"/catalog/series/{series_id}/points")
         if isinstance(points, dict) and "error" in points:
             return points
-        count = len(points) if isinstance(points, list) else len((points or {}).get("items", []))
+        # 응답은 `{series, points}` 다 — 전에는 없는 `items` 를 세어 늘 「점 0개」 였다(2026-11-28).
+        count = len(points) if isinstance(points, list) else len((points or {}).get("points", []))
         return {
             "dry_run": True,
             "will_delete": series_id,

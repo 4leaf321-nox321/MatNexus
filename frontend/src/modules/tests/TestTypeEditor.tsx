@@ -68,7 +68,17 @@ interface ConditionRow {
   is_required: boolean
   /** 어느 표준 조건인가. **비우면 서버가 이름으로 짐작한다**(`temp` → 온도). */
   canonical_key: string | null
+  /**
+   * 「선택」 조건의 보기 — 쉼표로 적은 글자 그대로. **받은 것을 그대로 돌려보낸다**(2026-11-28):
+   * 전에는 늘 `null` 을 보내 라벨만 고쳐도 DMA 「변형 모드」 의 보기가 지워졌다.
+   */
+  choices: string
   existing: boolean
+}
+
+/** 쉼표로 적은 보기를 목록으로 — 빈 것 · 겹친 것은 뺀다. */
+function choiceList(text: string): string[] {
+  return [...new Set(text.split(',').map((one) => one.trim()).filter(Boolean))]
 }
 
 interface Props {
@@ -141,6 +151,7 @@ export function TestTypeEditor({ type, open, onClose, onSaved }: Props) {
         si_unit: field.si_unit,
         is_required: field.is_required,
         canonical_key: field.canonical_key ?? null,
+        choices: (field.choices ?? []).join(', '),
         existing: true,
       }))
     )
@@ -159,7 +170,8 @@ export function TestTypeEditor({ type, open, onClose, onSaved }: Props) {
         description: form.description || null,
         parser_key: form.parser_key || null,
         is_active: form.is_active,
-        sort_order: type?.channels.length ? 0 : 0,
+        // **차례도 받은 것을 그대로.** 늘 0 을 보내 라벨만 고쳐도 종류가 목록 맨 앞으로 갔다.
+        sort_order: type?.sort_order ?? 0,
         // **받은 것을 그대로 돌려보낸다.** 정의는 한 벌 통째로 갈아 끼우므로
         // `null` 을 박으면 부서가 올려 둔 한도가 저장 한 번에 사라진다.
         // `null` 자체는 "전역 설정을 따른다" 는 뜻이라 새로 만들 때는 맞다.
@@ -178,7 +190,7 @@ export function TestTypeEditor({ type, open, onClose, onSaved }: Props) {
           value_type: field.value_type,
           dimension: field.dimension,
           si_unit: field.si_unit,
-          choices: null,
+          choices: field.value_type === 'choice' ? choiceList(field.choices) : null,
           is_required: field.is_required,
           sort_order: index * 10,
           canonical_key: field.canonical_key,
@@ -358,6 +370,7 @@ export function TestTypeEditor({ type, open, onClose, onSaved }: Props) {
                   si_unit: row.si_unit,
                   is_required: row.is_required,
                   canonical_key: null,
+                  choices: '',
                   // **새 줄이다.** 잠금은 이미 저장돼 있던 줄에만 걸린다.
                   existing: false,
                 })),
@@ -429,6 +442,7 @@ export function TestTypeEditor({ type, open, onClose, onSaved }: Props) {
                 si_unit: 'K',
                 is_required: false,
                 canonical_key: null,
+                choices: '',
                 existing: false,
               },
             ])
@@ -470,6 +484,7 @@ interface RowLike {
   is_required: boolean
   value_type?: string
   canonical_key?: string | null
+  choices?: string
   existing: boolean
 }
 
@@ -663,6 +678,20 @@ function RowEditor({
                     ))}
                   </SelectContent>
                 </Select>
+              </div>
+            )}
+
+            {withValueType && row.value_type === 'choice' && (
+              <div className="w-48 space-y-1">
+                <Label className="text-muted-foreground text-xs">보기 (쉼표로)</Label>
+                {/* **보기가 없으면 어떤 값도 못 받는다** — 서버가 저장을 거절한다. */}
+                <Input
+                  className="h-8"
+                  value={row.choices ?? ''}
+                  placeholder="인장, 압축, 전단"
+                  aria-label={`${row.key || '조건'} 보기`}
+                  onChange={(event) => onChange(index, { choices: event.target.value })}
+                />
               </div>
             )}
 

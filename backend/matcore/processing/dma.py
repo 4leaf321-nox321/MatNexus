@@ -197,6 +197,17 @@ GLASS_METHODS = ("tan_delta_peak", "loss_peak", "storage_onset", "storage_tangen
 BASELINE_SLOPE_RATIO = 0.1
 
 
+def _finite_rows(*columns: np.ndarray) -> tuple[list[np.ndarray], int]:
+    """**값이 빈(NaN) 행을 뺀다** — 남은 열들과 뺀 행 수.
+
+    리더는 빈 셀을 NaN 으로 두는데 `np.argmax` 는 NaN 을 만나면 그 자리를 돌려준다. 그래서
+    손실 탄성률 칸 하나가 빈 행이 Tg 가 됐다 — 110 ℃ 피크가 25 ℃ 로(2026-11-28 전반 점검,
+    인장 · 굽힘은 11-14 · 11-15 에 막은 것과 같은 꼴)."""
+    arrays = [np.asarray(one, dtype=float) for one in columns]
+    keep = np.logical_and.reduce([np.isfinite(one) for one in arrays])
+    return [one[keep] for one in arrays], int(keep.size - np.count_nonzero(keep))
+
+
 def _tangent_onset(
     temperature: np.ndarray, storage: np.ndarray, options: dict[str, Any]
 ) -> tuple[float, float, tuple[str, ...]]:
@@ -372,8 +383,6 @@ def glass_transition(frame: Frame, options: dict[str, Any]) -> StepResult:
     method = option_text(options, "method", GLASS_METHODS)
     temperature_key = str(options.get("temperature") or TEMPERATURE)
     temperature = frame.require(temperature_key, what="온도")
-    if len(temperature) < 3:
-        raise ProcessingError("온도 점이 3개 미만입니다. 스윕이 아닙니다.")
 
     if method == "tan_delta_peak":
         series = frame.require(TAN_DELTA, what="tan δ")
@@ -382,12 +391,17 @@ def glass_transition(frame: Frame, options: dict[str, Any]) -> StepResult:
     else:
         series = frame.require(STORAGE, what="저장 탄성률")
 
+    (temperature, series), dropped = _finite_rows(temperature, series)
+    if len(temperature) < 3:
+        raise ProcessingError("온도 점이 3개 미만입니다. 스윕이 아닙니다.")
     notes: list[str] = []
+    if dropped:
+        notes.append(f"값이 빈 행 {dropped}개는 빼고 찾았습니다.")
     if method == "storage_tangent_onset":
         onset, modulus, said = _tangent_onset(temperature, series, options)
         return StepResult(
             frame,
-            notes=said,
+            notes=(*notes, *said),
             scalars=(
                 Scalar(
                     key="glass_transition",
@@ -635,6 +649,9 @@ def lve_modulus(frame: Frame, options: dict[str, Any]) -> StepResult:
     storage_key = SHEAR_STORAGE if shear and asked in ("", STORAGE) else asked or STORAGE
     strain = frame.require(strain_key, what="변형률")
     storage = frame.require(storage_key, what="저장 탄성률")
+    # 빈 칸이 있으면 `np.max` 가 NaN 이 되고 `value < floor` 가 늘 거짓이라, 모든 점이 선형
+    # 구간으로 세어지고 E′ 평균이 NaN 이 됐다 — 그 행을 먼저 뺀다(2026-11-28).
+    (strain, storage), dropped = _finite_rows(strain, storage)
 
     tolerance = option_float(options, "tolerance", 0.05)
     if not 0 < tolerance < 1:
@@ -666,6 +683,8 @@ def lve_modulus(frame: Frame, options: dict[str, Any]) -> StepResult:
         )
 
     notes: list[str] = []
+    if dropped:
+        notes.append(f"값이 빈 행 {dropped}개는 빼고 보았습니다.")
     if count == len(storage):
         # **끝까지 평탄이면 한계를 못 봤다.** 그 값을 「선형 한계」 라고 부르면
         # 잰 적 없는 것을 잰 것처럼 말하는 셈이다.

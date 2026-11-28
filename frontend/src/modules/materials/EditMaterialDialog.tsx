@@ -13,7 +13,7 @@
  * 그때마다 하위가 흔들리면 안 되기 때문이다.
  */
 
-import { display, editableText } from '@/shared/units'
+import { display, editableText, unreadableMessage, unreadableNumbers } from '@/shared/units'
 import { useEffect, useState } from 'react'
 import { ArrowRight } from 'lucide-react'
 
@@ -68,7 +68,11 @@ export function EditMaterialDialog({ material, open, onClose, onDone }: Props) {
   const [error, setError] = useState<Error | null>(null)
   const [saving, setSaving] = useState(false)
 
-  const thickness = form.spec_thickness === '' ? null : Number(form.spec_thickness)
+  const typedThickness = form.spec_thickness === '' ? null : Number(form.spec_thickness)
+  // 숫자가 아닌 글자는 미리보기에도 안 보낸다 — `NaN` 은 `null`(두께 없음)로 가서 이름이 바뀌는
+  // 것처럼 보였다. 저장은 `submit` 이 막는다.
+  const thickness =
+    typedThickness !== null && Number.isFinite(typedThickness) ? typedThickness : null
 
   useEffect(() => {
     if (open) {
@@ -107,6 +111,17 @@ export function EditMaterialDialog({ material, open, onClose, onDone }: Props) {
   const conflict = renamed && preview.taken
 
   async function submit() {
+    // **숫자로 못 읽는 칸이 있으면 보내지 않는다**(2026-11-28) — `NaN` 이 `null` 로 가서 밀도 ·
+    // 푸아송비 · 두께가 지워진 채 「저장했다」 로 닫혔다.
+    const unreadable = unreadableNumbers([
+      ['스펙 두께', form.spec_thickness],
+      ['밀도', form.density],
+      ['푸아송비', form.poisson_ratio],
+    ])
+    if (unreadable.length > 0) {
+      setError(new Error(unreadableMessage(unreadable)))
+      return
+    }
     setSaving(true)
     setError(null)
     try {

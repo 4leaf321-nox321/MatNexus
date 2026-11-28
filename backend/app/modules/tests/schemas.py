@@ -11,7 +11,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from app.shared.access import EditAccessOut
 
@@ -86,6 +86,9 @@ class TestTypeOut(BaseModel):
     max_upload_bytes_effective: int
     """**실제로 강제되는 값.** 저장된 값이 없으면 전역 기본값이 채워져 나간다 —
     화면이 한도를 보여 줄 때 두 곳을 보지 않게."""
+    sort_order: int = 0
+    """목록 차례. **편집 창이 그대로 돌려보낸다**(2026-11-28) — 응답에 없어 창이 늘 0 을 보내,
+    라벨만 고쳐도 종류의 차례가 맨 앞으로 바뀌었다."""
     revision: int
     """저장할 때마다 오르는 번호. **고칠 때 이 값을 그대로 돌려보내야 한다**
     (ADR 0015) — 그사이 남이 고쳤으면 서버가 409 로 막는다.
@@ -630,6 +633,20 @@ class ConditionInput(BaseModel):
     canonical_key: str | None = Field(default=None, max_length=40)
     """표준 조건 키. 비우면 서버가 `key`·별칭으로 짐작해 잇는다(`temperature`·`temp` 는
     온도로). 못 잇으면 비운 채 저장한다 — 막지 않는다."""
+
+    @model_validator(mode="after")
+    def _choice_needs_choices(self) -> ConditionInput:
+        # **보기 없는 「선택」 조건은 받지 않는다**(2026-11-28). 편집 창이 보기를 늘 `null` 로
+        # 보내, 라벨만 고쳐 저장해도 DMA 「변형 모드」 의 보기가 지워졌다 — 그 뒤로는 어떤 값도
+        # 「… 중 하나여야 합니다」 로 거절돼 업로드 · 시험 편집이 막혔다.
+        if self.value_type == "choice":
+            cleaned = [one.strip() for one in self.choices or [] if one.strip()]
+            if not cleaned:
+                raise ValueError(
+                    f"'{self.label}' 은 「선택」 조건이라 보기가 하나 이상 필요합니다."
+                )
+            self.choices = list(dict.fromkeys(cleaned))
+        return self
 
 
 class StandardConditionOut(BaseModel):

@@ -200,6 +200,8 @@ def describe(db: Session, card: PropertyCard) -> dict[str, Any]:
                 "name": by_id[one].record_name if one in by_id else None,
                 "adopted_result_id": by_id[one].adopted_result_id if one in by_id else None,
                 "deleted": one not in by_id or by_id[one].deleted_at is not None,
+                # 지금의 곡선 출처 — 계보로 따라온 사람이 실측인지 안다(2026-11-28).
+                "curve_origin": by_id[one].curve_origin if one in by_id else None,
             }
             for one in origin.test_run_ids
         ],

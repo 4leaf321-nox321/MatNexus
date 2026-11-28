@@ -479,6 +479,25 @@ class TestBOM_은_잰_곡선을_합성으로_세지_않는다:
         assert made["measured_curve_count"] == 1
         assert made["synthetic_count"] == 0 and made["literature_count"] == 0
 
+    def test_그림에서_읽은_곡선은_실측으로_세지_않는다(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        db: Session,
+        sus: CatalogMaterial,
+    ) -> None:
+        """2026-11-28 전반 점검: 각주만 「그림에서 읽음」 이고 줄의 `curve_origin` 과 셈은
+        실측이었다 — 기계가 읽는 칸이 실측이라 말했다(ADR 0096 이 막으려던 것)."""
+        series = add_curve(
+            db, sus.id, TENSILE, [(pct, bilinear(pct)) for pct in STRAINS_PCT], label="그림"
+        )
+        series.method = "digitized"
+        db.commit()
+        made = self._bom(client, admin_headers, sus)
+        assert "그림에서 읽음" in made["text"]
+        assert made["measured_curve_count"] == 0 and made["digitized_curve_count"] == 1
+        assert [row["curve_origin"] for row in made["rows"]] == ["digitized"]
+
     def test_고무_줄은_곡선에_맞춘_초탄성으로(
         self,
         client: TestClient,

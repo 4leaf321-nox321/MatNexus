@@ -54,11 +54,12 @@ from app.modules.vocabulary.models import VocabularyTerm
 from app.shared import (
     curve_origins,
     declared_approval,
+    declared_catalog,
     declared_conditions,
     standard_conditions,
     tiers,
 )
-from matcore import registry
+from matcore import registry, units
 
 
 @dataclass(frozen=True)
@@ -449,6 +450,7 @@ _CATALOG_COLUMNS = (
     CatalogValue.series_id,
     CatalogValue.property_key,
     CatalogValue.value_num,
+    CatalogValue.unit,
     CatalogValue.quality_tier,
     CatalogValue.conditions,
     CatalogValue.source_detail,
@@ -497,13 +499,35 @@ def _condition_fields() -> dict[str, dict[str, Any]]:
     return {str(one["key"]): one for one in local_definitions.condition_fields()}
 
 
+def _catalog_si(value: Any) -> float:
+    """문헌 값의 숫자를 **SI 로**(2026-11-28 전반 점검). 문헌 값은 정의의 단위로 저장되고, 직접
+    만든 정의는 MPa · g/cm³ 도 받는다 — 그대로 `value_si` 에 넣어, MPa 정의의 210000 옆에 사내
+    선언값 2.1e11 Pa 가 같은 줄에 섰다. 허용치 조회 · 문헌 덱과 같은
+    환산(`declared_catalog.si_number`)."""
+    return declared_catalog.si_number(float(value.value_num), value.unit)
+
+
+def _si_symbol(unit: str | None) -> str | None:
+    """정의 단위의 **SI 기호** — 줄의 값을 `_catalog_si` 로 SI 로 옮겼으니 줄 단위도 같이. 이미
+    SI 인 단위(인수 1)는 정의의 표기를 그대로 둔다 — 같은 단위를 다른 글자로 바꾸지 않는다."""
+    if not unit or units.scale(unit) is not None:
+        return unit
+    try:
+        found = units.unit_of(unit)
+    except units.UnknownUnit:
+        return unit
+    if found.factor == 1 and found.offset == 0:
+        return unit
+    return units.SI_UNITS.get(found.dimension, unit)
+
+
 def _catalog_entry(value: Any, axis: _Axis | None = None) -> Entry:
     """문헌 값 하나 — 낱값이거나 펼친 벌의 점 하나(그때는 축 값이 `axis_low == axis_high`)."""
     at = _number_at(value, axis.key) if axis is not None else None
     return Entry(
         origin="catalog",
         tier=int(value.quality_tier),
-        value_si=float(value.value_num),
+        value_si=_catalog_si(value),
         count=1,
         spread_si=None,
         conditions=_catalog_condition(value.conditions),
@@ -526,7 +550,7 @@ def _series_entry(head: CatalogSeries, points: Sequence[Any], axis: _Axis | None
     그 지도를 그대로 받는다(2026-10-26 실측). 모든 점이 같은 조건은 `conditions`, 점마다 갈리는
     조건은 `condition_ranges` 에 선다.
     """
-    numbers = sorted(float(one.value_num) for one in points)
+    numbers = sorted(_catalog_si(one) for one in points)
     found = [_catalog_condition(one.conditions) for one in points]
     fixed: dict[str, float] = {}
     ranges: dict[str, tuple[float, float]] = {}
@@ -750,7 +774,7 @@ def _property_rows(
         PropertyRow(
             key=key,
             name=defs[key].name if key in defs else key,
-            si_unit=defs[key].si_unit if key in defs else None,
+            si_unit=_si_symbol(defs[key].si_unit) if key in defs else None,
             entries=tuple(
                 by_property[key] if keep_order else sorted(by_property[key], key=_entry_order)
             ),

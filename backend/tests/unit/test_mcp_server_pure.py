@@ -33,6 +33,8 @@ WANTED = (
     "_with_resolution",
     "_basic_value",
     "_link_change",
+    "DECK_NOTES_MAX",
+    "_deck_notes",
 )
 
 
@@ -204,3 +206,19 @@ def test_지금_연결을_못_읽었으면_없음으로_단정하지_않는다()
     assert "replaces" not in got
     assert "권한이 없습니다" in got["replaces_unknown"]
     assert "replaces_unknown" in S["_link_change"](None, "new")
+
+
+# ── 덱 안내 ────────────────────────────────────────────────────────────────────
+
+
+def test_받은_덱_알림은_안내를_잘라도_남고_뺀_수를_말한다() -> None:
+    """2026-11-28 전반 점검: 「받은 덱에 없는 MID」 는 백엔드가 맨 끝에 붙여, 앞 20개로 자르면
+    그것부터 사라졌다(ADR 0093 「없는 MID 는 알린다」)."""
+    notes = [f"네킹 안내 {index}" for index in range(30)]
+    notes.append("받은 덱에 없거나 값을 못 읽은 MID 라 MatNexus 의 ro · e · pr 로 냈습니다: 7")
+    got = S["_deck_notes"](notes)
+    assert len(got["notes"]) == S["DECK_NOTES_MAX"]
+    assert got["notes"][-1].startswith("받은 덱에 없거나")
+    assert got["notes_dropped"] == len(notes) - S["DECK_NOTES_MAX"]
+    # 적으면 그대로, 뺀 수도 없다.
+    assert S["_deck_notes"](["하나"]) == {"notes": ["하나"]}

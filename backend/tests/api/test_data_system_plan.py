@@ -295,6 +295,55 @@ class Test5_6_선언_물성_열쇠:
         assert given["declared_thermal_expansion"].value == pytest.approx(1.2e-5)
         assert given["declared_thermal_expansion"].si_unit == "1/K"
 
+    def test_온도가_여럿이면_시험_온도에_가장_가까운_값이_들어간다(
+        self, client: TestClient, db: Session, admin_headers: dict[str, str]
+    ) -> None:
+        """2026-11-28 전반 점검: 첫 점(가장 낮은 온도)을 넘겨, 23 · 80 ℃ 로 적은 재료의 80 ℃
+        시험에 23 ℃ 의 E 가 들어가 항복 · 소성 표가 경고 없이 틀렸다."""
+        run_id = _processed_run(client, db, admin_headers)
+        from app.modules.tests.models import TestRun
+
+        run = db.get(TestRun, uuid.UUID(run_id))
+        assert run is not None
+        material_id = client.get(f"/api/test-runs/{run_id}", headers=admin_headers).json()[
+            "material_id"
+        ]
+        changed = client.patch(
+            f"/api/materials/{material_id}",
+            json={
+                "declared_properties": [
+                    {
+                        "item": "탄성계수",
+                        "points": [
+                            {"temperature_k": 296.15, "value": 2.5},
+                            {"temperature_k": 353.15, "value": 1.6},
+                        ],
+                        "input_unit": "GPa",
+                        "source": "literature",
+                        "reference": "예시",
+                    }
+                ]
+            },
+            headers=admin_headers,
+        )
+        assert changed.status_code == 200, changed.text
+
+        run.conditions = {**(run.conditions or {}), "temperature": 353.15}
+        db.commit()
+        db.expire_all()
+        hot = {one.key: one for one in curvedata.declared_scalars(db, run)}
+        assert hot["declared_youngs_modulus"].value == pytest.approx(1.6e9)
+        assert "80 ℃" in hot["declared_youngs_modulus"].label
+
+        # 온도를 안 적은 시험은 상온 — 23 ℃ 값.
+        run.conditions = {
+            key: value for key, value in (run.conditions or {}).items() if key != "temperature"
+        }
+        db.commit()
+        db.expire_all()
+        room = {one.key: one for one in curvedata.declared_scalars(db, run)}
+        assert room["declared_youngs_modulus"].value == pytest.approx(2.5e9)
+
 
 class Test7_비슷한_이름:
     def test_grade_오타를_등록_전에_보여_준다(

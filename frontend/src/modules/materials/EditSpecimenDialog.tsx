@@ -46,7 +46,14 @@ import {
 } from '@/shared/components/ui/dialog'
 import { Input } from '@/shared/components/ui/input'
 import { Label } from '@/shared/components/ui/label'
-import { display, formatScalar, fromDisplay, toDisplay } from '@/shared/units'
+import {
+  display,
+  formatScalar,
+  fromDisplay,
+  toDisplay,
+  unreadableMessage,
+  unreadableNumbers,
+} from '@/shared/units'
 
 interface Props {
   specimen: Specimen
@@ -143,6 +150,15 @@ export function EditSpecimenDialog({ specimen, open, onClose, onSaved }: Props) 
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    // **숫자로 못 읽는 치수가 있으면 아무것도 보내지 않는다**(2026-11-28). 전에는 그 칸만 빠진
+    // 채 잰 치수를 통째로 갈아 끼워, 그 치수가 오류 없이 지워지고 공칭으로 돌아갔다.
+    const unreadable = unreadableNumbers(
+      (sizes?.fields ?? []).map((field) => [field.label, measured[field.key] ?? ''])
+    )
+    if (unreadable.length > 0) {
+      setFailure(unreadableMessage(unreadable))
+      return
+    }
     setBusy(true)
     setFailure(null)
     try {

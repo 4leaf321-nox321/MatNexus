@@ -835,6 +835,50 @@ def _stale_warnings(
     return [*stale, *origin]
 
 
+def _unmeasured_runs(db: Session, card: PropertyCard) -> list[TestRun]:
+    """카드 근거 시험 가운데 **지금** 곡선 출처가 실측이 아닌 것 — 이름 차례."""
+    ids: list[uuid.UUID] = []
+    for raw in (card.source or {}).get("test_run_ids") or []:
+        try:
+            ids.append(uuid.UUID(str(raw)))
+        except ValueError:
+            continue
+    if not ids:
+        return []
+    return [
+        run
+        for run in db.scalars(
+            select(TestRun).where(TestRun.id.in_(ids)).order_by(TestRun.record_name)
+        )
+        if not curve_origins.is_measured(run.curve_origin)
+    ]
+
+
+def _live_source(db: Session, card: PropertyCard) -> dict[str, Any]:
+    """카드 근거 — 「실측이 아닌 곡선」 경고만 **지금의 시험 출처로** 바꿔 낸다(2026-11-28 전반
+    점검).
+
+    저장된 근거는 그대로 둔다(카드는 불변). 경고는 만들 때 찍어 둔 것이라, ADR 0096 의
+    흐름(곡선 점검 → 출처를 「덱 카드에서 복원」 으로 고침) 뒤에도 기존 카드에 안 섰다."""
+    source = dict(card.source or {})
+    kept = [
+        one
+        for one in source.get("warnings") or []
+        if not (isinstance(one, dict) and one.get("label") == curve_origins.LABEL)
+    ]
+    live = [
+        {
+            "record_name": run.record_name,
+            "label": curve_origins.LABEL,
+            "message": curve_origins.warning(run.curve_origin),
+        }
+        for run in _unmeasured_runs(db, card)
+    ]
+    if kept or live or "warnings" in source:
+        source["warnings"] = [*kept, *live]
+    return source
+
+
 def _fit_out(
     result: fitting.FitResult | fitting.Blended, *, extrapolate_to: float | None = None
 ) -> FitOut:
@@ -1223,12 +1267,16 @@ def _card_out(
     targets: list[export.Renderer] | None = None,
     access: EditAccessOut | None = None,
     remarks: list[CardRemarkOut] | None = None,
+    live_origin: bool = True,
 ) -> PropertyCardOut:
     """카드 하나를 응답 모양으로.
 
     `material` 을 받는 이유는 **목록의 N+1 때문**이다. 한 장씩 부르면 카드마다
     재료를 다시 읽는데, 50장이면 그것만 50번이다 — 목록은 join 으로 한 번에
     끌어와 여기에 넘긴다.
+
+    `live_origin` 이면 근거의 「실측이 아닌 곡선」 경고를 **지금의 시험 출처로** 다시 짓는다
+    (`_live_source`). 목록은 끈다 — 카드마다 시험을 다시 읽게 되고, 목록은 경고를 안 그린다.
     """
     cards.load_builtin()
     material = material or db.get(Material, item.material_id)
@@ -1271,7 +1319,7 @@ def _card_out(
         orientation=item.orientation,
         label=item.label,
         status=item.status,
-        source=item.source,
+        source=_live_source(db, item) if live_origin else item.source,
         blocks=item.blocks,
         available_formats=formats,
         problem=problem,
@@ -3639,6 +3687,7 @@ def list_cards(
                 targets=targets,
                 access=book.of(card),
                 remarks=remarks.get(card.id, []),
+                live_origin=False,
             )
             for card, material in rows
         ],
@@ -4330,12 +4379,12 @@ def _deck_for_card(
         if str(line).startswith(("네킹을 안 자른", "합성", "미채택 결과로"))
     )
     # **실측이 아닌 곡선의 시험**(2026-11-17, ADR 0096) — 덱만 받은 사람이
-    # 「이 시험들에서 잰 값」
-    # 을 실측으로 읽는다. 카드 근거의 경고를 덱 머리에도.
+    # 「이 시험들에서 잰 값」 을 실측으로 읽는다. **지금의 시험 출처로** 짓는다(2026-11-28) —
+    # 카드에 찍어 둔 경고는 만들 때의 것이라, 곡선 점검을 보고 출처를 고친 뒤에도 덱에 안 섰고
+    # DMA 온도 카드는 찍어 둔 경고 자체가 없었다.
     provenance.extend(
-        f"{curve_origins.LABEL}: {one.get('record_name')} — {one.get('message')}"
-        for one in item.source.get("warnings") or []
-        if isinstance(one, dict) and one.get("label") == curve_origins.LABEL
+        f"{curve_origins.LABEL}: {run.record_name} — {curve_origins.warning(run.curve_origin)}"
+        for run in _unmeasured_runs(db, item)
     )
     # 값마다 어디서 왔는지 한 줄씩. 없는 값은 애초에 카드에 없다.
     thermal = cards.values_of(item.blocks.get("thermal"))
@@ -5886,6 +5935,7 @@ def build_bom_deck(
     literature_count = 0
     synthetic_count = 0
     measured_curve_count = 0
+    digitized_curve_count = 0
     reject = payload.on_missing_yield == "reject"
 
     # **받은 덱의 값을 지킨다**(keep_deck_values, 2026-11-17) — 같은 MID 의 ro · e · pr 은 그
@@ -6109,6 +6159,8 @@ def build_bom_deck(
             curve = litdeck.curve_origin(lit_deck)
             if curve == "synthetic":
                 synthetic_count += 1
+            elif curve == "digitized":
+                digitized_curve_count += 1
             elif curve in ("measured", "fitted"):
                 measured_curve_count += 1
             else:
@@ -6170,6 +6222,7 @@ def build_bom_deck(
         literature_count=literature_count,
         synthetic_count=synthetic_count,
         measured_curve_count=measured_curve_count,
+        digitized_curve_count=digitized_curve_count,
         literature_format=lit_target.key if lit_target else None,
         rows=out_rows,
         fallbacks=fallbacks,

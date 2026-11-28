@@ -10415,6 +10415,11 @@ export interface components {
             /** Card Count */
             card_count: number;
             /**
+             * Digitized Curve Count
+             * @default 0
+             */
+            digitized_curve_count: number;
+            /**
              * Fallbacks
              * @default []
              */
@@ -17172,6 +17177,8 @@ export interface components {
             adopted_result_id?: string | null;
             /** Code */
             code?: string | null;
+            /** Curve Origin */
+            curve_origin?: string | null;
             /**
              * Deleted
              * @default false
@@ -24316,6 +24323,11 @@ export interface components {
             revision: number;
             /** Run Count */
             run_count: number;
+            /**
+             * Sort Order
+             * @default 0
+             */
+            sort_order: number;
         };
         /**
          * TestTypeUpdateRequest
