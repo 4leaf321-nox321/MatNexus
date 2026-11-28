@@ -10,12 +10,19 @@
 고치지 않는다(재시험 · 반복 측정일 수 있다). 다시 읽으면 시험 점검에도 선다.
 
 2026-11-17(VOC 54 · ADR 0091): **곡선 모양**(`curves.shape`)도 같은 자리에서 채운다 — 자릿수 ·
-점 간격 · 단위 배수만 다른 사본을 알아보는 칸이다. 끝에 같은 재료 · 같은 시험 종류 안에서 거의
-같은 곡선 쌍(지문은 다른 것)을 센다. 이것도 고치지 않는다.
+점 간격 · 단위 배수만 다른 사본을 알아보는 칸이다. 모양을 잴 수 없는 곡선(점이 적다)은
+`{}` 로 적는다 — 빈 칸(NULL)은 「아직 안 잼」 이라, 전에는 배포마다 그 곡선 파일을 다시 열고
+「채웠다」 로 셌다(2026-11-28 전반 점검).
+
+**같은 재료 안 거의 같은 곡선 쌍은 `--count` 가 센다**(2026-11-28 전반 점검). 쌍을 다 견주는
+일이라 재료 · 시험 종류 하나에 곡선이 n 개면 n²/2 번이다 — 배포의 채우기 자리(서비스를 내린
+채)에서 돌아, 한 묶음에 시험 2,000개면 몇 분 동안 서비스가 내려가 있을 수 있었다. 이제 운영
+점검 보고서(서비스를 띄운 뒤) 8절이 `--count` 로 부른다. 이것도 고치지 않는다.
 
 사용:
     python scripts/backfill_curve_fingerprints.py            # 세어 보기만
     python scripts/backfill_curve_fingerprints.py --apply    # 실제로 채운다
+    python scripts/backfill_curve_fingerprints.py --count    # 같은 지문 · 거의 같은 쌍만(읽기)
 """
 
 from __future__ import annotations
@@ -53,7 +60,15 @@ def main() -> None:
     parser.add_argument(
         "--brief", action="store_true", help="요약만(배포가 이렇게 부른다 — 묶음 목록 없이)"
     )
+    parser.add_argument(
+        "--count",
+        action="store_true",
+        help="채우지 않고 같은 지문 묶음 · 거의 같은 곡선 쌍만 센다(운영 점검 보고서)",
+    )
     args = parser.parse_args()
+    if args.count:
+        count()
+        return
 
     db = SessionLocal()
     filled = missing = 0
@@ -88,7 +103,8 @@ def main() -> None:
             if curve.fingerprint is None:
                 curve.fingerprint = curvekit.fingerprint(chosen)
             if curve.shape is None:
-                curve.shape = curvekit.shape(chosen)
+                # 잴 수 없으면 `{}` — NULL 로 두면 다음 배포가 또 연다.
+                curve.shape = curvekit.shape(chosen) or {}
             filled += 1
             # 수백 건마다 적는다 — 한 번에 올리면 중간에 죽을 때 전부 잃는다.
             if args.apply and filled % 500 == 0:
@@ -97,17 +113,7 @@ def main() -> None:
             db.commit()
         else:
             db.flush()
-
-        # 같은 지문이 둘 이상인 묶음 — 같은 측정이 두 번 들어갔을 수 있다.
-        groups: dict[str, list[str]] = defaultdict(list)
-        for print_, name in db.execute(
-            select(Curve.fingerprint, TestRun.record_name)
-            .join(TestRun, TestRun.id == Curve.test_run_id)
-            .where(Curve.fingerprint.is_not(None), TestRun.deleted_at.is_(None))
-        ):
-            groups[print_].append(name)
-        doubled = {key: names for key, names in groups.items() if len(set(names)) > 1}
-        near = near_pairs(db)
+        doubled = doubled_prints(db)
         if not args.apply:
             db.rollback()
     finally:
@@ -116,11 +122,39 @@ def main() -> None:
     verb = "채웠습니다" if args.apply else "채울 수 있습니다(--apply 로 채움)"
     print(f"{filled}개 {verb}. 곡선 파일을 못 읽은 것 {missing}개.")
     print(f"같은 지문이 여러 시험에 있는 묶음 {len(doubled)}개.")
-    print(f"거의 같은 곡선 쌍(같은 재료 · 시험 종류, 지문은 다름) {len(near)}개.")
+    print("거의 같은 곡선 쌍은 운영 점검 보고서 8절이 센다(--count).")
     if args.brief:
         return
+    _print_doubled(doubled)
+
+
+def count() -> None:
+    """같은 지문 묶음 · 거의 같은 곡선 쌍 — **읽기만**. 운영 점검 보고서 8절."""
+    with SessionLocal() as db:
+        doubled = doubled_prints(db)
+        near = near_pairs(db)
+    print(
+        f"요약: 같은 지문이 여러 시험에 있는 묶음 {len(doubled)}개 · 거의 같은 곡선 쌍"
+        f"(같은 재료 · 시험 종류, 지문은 다름) {len(near)}개"
+    )
     for first, second, gap in near[:10]:
         print(f"  ~ {first} · {second}(모양 차이 {gap:.2%})")
+    _print_doubled(doubled)
+
+
+def doubled_prints(db: Session) -> dict[str, list[str]]:
+    """같은 지문이 둘 이상인 묶음 — 같은 측정이 두 번 들어갔을 수 있다."""
+    groups: dict[str, list[str]] = defaultdict(list)
+    for print_, name in db.execute(
+        select(Curve.fingerprint, TestRun.record_name)
+        .join(TestRun, TestRun.id == Curve.test_run_id)
+        .where(Curve.fingerprint.is_not(None), TestRun.deleted_at.is_(None))
+    ):
+        groups[print_].append(name)
+    return {key: names for key, names in groups.items() if len(set(names)) > 1}
+
+
+def _print_doubled(doubled: dict[str, list[str]]) -> None:
     for names in list(doubled.values())[:10]:
         unique = list(dict.fromkeys(names))
         print(

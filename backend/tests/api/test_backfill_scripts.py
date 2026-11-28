@@ -192,3 +192,67 @@ class Test보고서_요약:
         assert summary.startswith("요약:")
         assert "4건(재료군 2개)" in summary
         assert "지속 하강 2건(그중 항복점 현상 1건) · 큰 요철 1건" in summary
+
+
+class Test곡선_지문_채우기:
+    """2026-11-28 전반 점검: 같은 재료 안 곡선 쌍을 다 견주는 일(n²)이 배포의 채우기 자리 —
+    서비스를 내린 채 — 에서 돌았다. 이제 채우기는 채우기만, 세기는 운영 점검 보고서
+    8절(`--count`)."""
+
+    def test_배포의_채우기는_쌍을_견주지_않는다(
+        self, db: Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        script = _script("backfill_curve_fingerprints")
+
+        def refuse(_db: object) -> list[object]:
+            raise AssertionError("배포의 채우기 자리에서 쌍을 견줬다")
+
+        monkeypatch.setattr(script, "near_pairs", refuse)
+        monkeypatch.setattr(script, "SessionLocal", lambda: db)
+        monkeypatch.setattr(sys, "argv", ["backfill_curve_fingerprints.py", "--brief"])
+        script.main()
+        assert "운영 점검 보고서 8절" in capsys.readouterr().out
+
+    def test_보고서_8절이_쌍을_센다(
+        self, db: Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        script = _script("backfill_curve_fingerprints")
+        monkeypatch.setattr(script, "SessionLocal", lambda: db)
+        monkeypatch.setattr(sys, "argv", ["backfill_curve_fingerprints.py", "--count"])
+        script.main()
+        out = capsys.readouterr().out
+        assert out.startswith("요약:") and "거의 같은 곡선 쌍" in out
+        report = _script("ops_report")
+        assert report.SECTIONS[-1][0].startswith("8. 같은 재료 안 거의 같은 곡선 쌍")
+
+
+class Test지어낸_선언값_스크립트:
+    """2026-11-28 전반 점검: `seed_declared.py` 가 인자 없이 바로 커밋했고, 배포 패키지에 실려
+    운영 DB 의 모든 재료에 「ASM Handbook」 근거를 단 지어낸 값을 넣을 수 있었다."""
+
+    def test_운영에서는_채우기를_거절한다(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        script = _script("seed_declared")
+        monkeypatch.setattr(
+            script, "get_settings", lambda: type("S", (), {"app_env": "production"})
+        )
+        monkeypatch.setattr(sys, "argv", ["seed_declared.py", "--apply"])
+        with pytest.raises(SystemExit) as stopped:
+            script.main()
+        assert stopped.value.code == 2
+
+    def test_기본은_세어_보기만(
+        self, db: Session, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        script = _script("seed_declared")
+        material = Material(
+            record_name="지어낸 값 시험강", family="Metal", category="Steel", grade="SPCC"
+        )
+        db.add(material)
+        db.commit()
+        material_id = material.id
+        monkeypatch.setattr(script, "SessionLocal", lambda: db)
+        monkeypatch.setattr(sys, "argv", ["seed_declared.py"])
+        script.main()
+        assert "채울 것" in capsys.readouterr().out
+        kept = db.get(Material, material_id)
+        assert kept is not None and not kept.declared_properties

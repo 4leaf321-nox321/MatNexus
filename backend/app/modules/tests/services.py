@@ -1598,14 +1598,16 @@ def _store_curves(db: Session, run: TestRun, parsed: ParsedTest, *, version: str
                         if not defined or channel.key in defined
                     }
                 ),
-                # 근사 사본을 알아볼 작은 모양(2026-11-17, VOC 54) — 지문과 같은 채널로.
+                # 근사 사본을 알아볼 작은 모양(2026-11-17, VOC 54) — 지문과 같은 채널로. 잴 수
+                # 없으면(점이 적다) `{}` — NULL 은 「아직 안 잼」 이라 배포의 채우기가 또 연다.
                 shape=curves.shape(
                     {
                         channel.key: channel.values
                         for channel in curve.channels
                         if not defined or channel.key in defined
                     }
-                ),
+                )
+                or {},
             )
         )
     return renamed

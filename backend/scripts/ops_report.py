@@ -18,6 +18,8 @@ VOC 41~61 을 고치며 「운영에서 한 번 볼 것」 이 VOC 마다 하나
     5 조건 이중 환산 의심    `find_double_converted_conditions.py`
     6 곡선 하강 분포        `measure_curve_drops.py`(VOC 57 기준값)
     7 옛 규칙 기울기 결과    `count_slope_results.py`(ADR 0088 · 굽힘 영점 0090)
+    8 거의 같은 곡선 쌍     `backfill_curve_fingerprints.py --count`(VOC 54) — 쌍을 다 견주는
+                         일이라 배포의 채우기(서비스를 내린 채)에서 여기로 옮겼다(2026-11-28)
 
 **고치지 않는다.** 다시 처리는 `reprocess_adopted.py`(미리보기 먼저)가 한다.
 
@@ -265,6 +267,10 @@ SECTIONS: list[tuple[str, Callable[[object], tuple[str, list[str]]]]] = [
     ("5. 조건 이중 환산 의심", _script("find_double_converted_conditions.py")),
     ("6. 인장 곡선의 최대 응력 앞 하강 분포", _script("measure_curve_drops.py")),
     ("7. 옛 규칙의 탄성률(접선 · 응력 띠 · 굽힘 영점)", _script("count_slope_results.py")),
+    (
+        "8. 같은 재료 안 거의 같은 곡선 쌍",
+        _script("backfill_curve_fingerprints.py", "--count"),
+    ),
 ]
 
 

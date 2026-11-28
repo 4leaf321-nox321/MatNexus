@@ -202,3 +202,29 @@ def test_배포는_파이썬_출력을_파이프로_자르지_않는다() -> Non
     ):
         assert f"'{name}'" in text, name
     assert '"scripts\\$($fill[0])" --apply --brief' in text
+
+
+def test_새_설치도_배포의_씨앗을_심는다() -> None:
+    """2026-11-28 전반 점검: `install.ps1` 은 deploy.ps1 을 `-SkipMigrations` 로 불러 씨앗
+    단계가 전부 건너뛰고, 그 뒤에는 `seed_install.py` 만 돌렸다 — 새 서버는 첫 갱신 배포 전까지
+    시편 분류의 치수 칸 · 물성 항목 연결 · 정의판 · 공지 · 가이드 · 문헌 카탈로그가 없었다.
+    배포가 심는 씨앗을 설치도 같은 차례로 심는지(카탈로그 뒤에 기본값 맞추기를 한 번 더),
+    부르는 스크립트가 있는지 본다."""
+    import re
+
+    text = (DEPLOY_SCRIPTS / "install.ps1").read_text(encoding="utf-8-sig")
+    after = text[text.index("seed_install.py") :]
+    seeds = re.findall(r"@\('([a-z_]+\.py)'", after)
+    assert seeds == [
+        "refresh_builtins.py",
+        "import_guides.py",
+        "import_export_profiles.py",
+        "import_notices.py",
+        "import_materialtwin.py",
+        "refresh_builtins.py",
+        "ensure_notification_rules.py",
+    ], seeds
+    deploy = (DEPLOY_SCRIPTS / "deploy.ps1").read_text(encoding="utf-8-sig")
+    for name in set(seeds):
+        assert f"scripts\\{name}" in deploy, name  # 배포와 같은 씨앗이다
+        assert (ROOT / "backend" / "scripts" / name).exists(), name

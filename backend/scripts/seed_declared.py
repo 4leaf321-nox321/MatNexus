@@ -1,7 +1,8 @@
 """개발 DB 에 선언 물성을 임의로 채운다 — **사양 대비 화면을 볼 수 있게.**
 
-    python scripts/seed_declared.py            # 값이 없는 재료만
-    python scripts/seed_declared.py --replace  # 있어도 덮는다
+    python scripts/seed_declared.py                    # 몇 개를 채울지 세어 보기만
+    python scripts/seed_declared.py --apply            # 값이 없는 재료만 채운다
+    python scripts/seed_declared.py --apply --replace  # 있어도 덮는다
 
 ## 왜 이름이 맞아야 하나
 
@@ -14,7 +15,10 @@
 항목」 에 선다 — 그것도 보여야 하는 상태라 함께 넣는다.
 
 **운영에서 돌리지 않는다.** 사람이 문헌·밀시트를 보고 적는 값이고, 지어낸 숫자가
-카드의 근거가 되면 안 된다.
+카드의 근거가 되면 안 된다. **그래서 막는다**(2026-11-28 전반 점검) — 전에는 이 한 줄
+뿐이라, 인자 없이 한 번 돌리면 배포 패키지에 실린 이 파일이 운영 DB 의 모든 재료에 「ASM
+Handbook」 근거를 단 지어낸 값을 커밋했다(되돌릴 길도 감사 기록도 없다). 이제 기본은 세어
+보기만이고 `--apply` 로만 쓰며, `APP_ENV=production` 이면 `--apply` 를 거절한다.
 """
 
 from __future__ import annotations
@@ -31,6 +35,7 @@ from sqlalchemy import select  # noqa: E402
 
 import app.all_models  # noqa: E402,F401
 from _console import survive_cp949  # noqa: E402
+from app.config import get_settings  # noqa: E402
 from app.database import SessionLocal  # noqa: E402
 from app.modules.materials.models import Material  # noqa: E402
 
@@ -65,9 +70,18 @@ def main() -> None:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
+    parser.add_argument(
+        "--apply", action="store_true", help="실제로 채운다(없으면 세어 보기만)"
+    )
     parser.add_argument("--replace", action="store_true")
     parser.add_argument("--seed", type=int, default=66)
     args = parser.parse_args()
+    if args.apply and get_settings().app_env == "production":
+        print(
+            "운영(APP_ENV=production)에서는 채우지 않습니다 — 지어낸 값이 카드의 근거가 "
+            "됩니다."
+        )
+        sys.exit(2)
 
     random.seed(args.seed)
     filled = skipped = 0
@@ -95,8 +109,12 @@ def main() -> None:
                 )
             material.declared_properties = declared
             filled += 1
-        db.commit()
-    print(f"채움 {filled} · 건너뜀 {skipped}")
+        if args.apply:
+            db.commit()
+        else:
+            db.rollback()
+    verb = "채움" if args.apply else "채울 것(--apply 로 채움)"
+    print(f"{verb} {filled} · 건너뜀 {skipped}")
 
 
 if __name__ == "__main__":

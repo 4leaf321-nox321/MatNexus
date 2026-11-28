@@ -214,6 +214,37 @@ try {
     Pop-Location
 }
 
+# --- 7-1. 배포가 심는 씨앗 ------------------------------------------------------
+# **갱신 배포와 같은 씨앗을 여기서도 심는다**(2026-11-28 전반 점검). 위 2번이 deploy.ps1 을
+# -SkipMigrations 로 부르는 바람에 그쪽의 씨앗 단계가 전부 건너뛰어, 새 서버는 첫 갱신 배포 전까지
+# 시편 분류의 치수 칸 · 물성 항목 ↔ 문헌 연결 · 비상용 정의판 · 공지 · 가이드 · 문헌 카탈로그가
+# 없었다(의미 검색 표와 같은 갈래의 구멍). 순서는 deploy.ps1 과 같다 — 카탈로그를 적재한 뒤 기본값
+# 맞추기를 한 번 더 해야 물성 항목 연결이 선다. 옛 데이터가 없으니 채우기 셋은 부르지 않는다.
+# 실패해도 설치는 계속한다 — 다음 갱신 배포가 같은 것을 다시 심는다.
+Push-Location (Join-Path $AppPath 'backend')
+try {
+    foreach ($seed in @(
+        @('refresh_builtins.py', '기본값 맞추기', @()),
+        @('import_guides.py', '핸드북 씨앗', @()),
+        @('import_export_profiles.py', '정의판 씨앗', @()),
+        @('import_notices.py', '안내 공지', @()),
+        @('import_materialtwin.py', '문헌 카탈로그 씨앗(몇 분 걸립니다)', @('--apply')),
+        @('refresh_builtins.py', '기본값 다시 맞추기(카탈로그 뒤)', @()),
+        @('ensure_notification_rules.py', '알림 규칙 맞추기', @())
+    )) {
+        $seedScript = $seed[0]
+        $arguments = $seed[2]
+        Write-Log $seed[1]
+        try {
+            Invoke-Native "$($seed[1]) 실패" { & $backendPython "scripts\$seedScript" @arguments }
+        } catch {
+            Write-Warning "$($seed[1]) 실패 (설치는 계속합니다 — 다음 갱신 배포가 다시 심습니다): $_"
+        }
+    }
+} finally {
+    Pop-Location
+}
+
 # --- 8. 방화벽 ----------------------------------------------------------------
 $ruleName = "MatNexus $Port"
 $existing = Get-NetFirewallRule -DisplayName $ruleName -ErrorAction SilentlyContinue
