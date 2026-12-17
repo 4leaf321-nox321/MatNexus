@@ -33,6 +33,7 @@ STRAIN_SWEEP = FIXTURES / "dma_strain_sweep.csv"
 FREQ_TEMP = FIXTURES / "dma_freq_temp.csv"
 RHEO_FLOW = FIXTURES / "rheometer_flow_sweep.csv"
 LEGACY_MTET = FIXTURES / "legacy_tensile.mtet"
+LEGACY_MDSS = FIXTURES / "legacy_dma.mdss"
 
 #: 사람이 화면에서 만들 내용. **코드가 아니라 데이터다.**
 DMA_PROFILE: dict[str, Any] = {
@@ -850,6 +851,48 @@ class TestEndToEnd:
         # 측정 6벌 + 장비가 계산한 TTS 2벌. **버리지도 섞지도 않는다.**
         assert len(curve_rows) == 8
         assert sum(1 for curve in curve_rows if curve.kind == "derived") == 2
+
+    def test_옛_앱_DMA_도_기본_프로파일로_읽는다(
+        self,
+        client: TestClient,
+        db: Session,
+        admin_headers: dict[str, str],
+        specimen: dict[str, Any],
+    ) -> None:
+        """**`.mdss` · `.mdft` 도 설치하면 바로 읽힌다**(2026-12-18). 전에는 「담을 시험
+        종류가 없다」 는 옛 주석 때문에 안 넣어서 사람이 정의를 손으로 적어야 했다."""
+        ensure_builtin_test_types(db)
+        created = ensure_builtin_format_profiles(db)
+        assert "legacy_dma" in created
+        db.commit()
+
+        response = client.post(
+            "/api/test-runs",
+            data={
+                "specimen_id": specimen["id"],
+                "test_type": "dma_sweep",
+                "conditions": "{}",
+            },
+            files={"file": ("Test1.mdss", LEGACY_MDSS.read_bytes())},
+            headers=admin_headers,
+        )
+        assert response.status_code == 202, response.text
+        run_id = uuid.UUID(response.json()["id"])
+
+        assert services.parse_run(db, run_id) == "parsed"
+        run = db.get(TestRun, run_id)
+        assert run is not None
+        assert run.parser_version == "profile:legacy_dma"
+        assert run.operator == "홍길동"
+        assert run.tested_at is not None and run.tested_at.date().isoformat() == "2024-07-17"
+        # 조건은 SI 로 — 예하중 0.1 N.
+        assert run.conditions["preload"] == pytest.approx(0.1)
+        assert run.conditions["clamp"] == "3 Point Bending Clamp"
+        assert run.source_metadata["specimen_thickness"] == "0.989"
+
+        curve_rows = list(db.scalars(select(Curve).where(Curve.test_run_id == run_id)))
+        assert len(curve_rows) == 1
+        assert curve_rows[0].row_count == 3
 
     def test_단위가_정의와_다르면_등록이_실패한다(
         self,

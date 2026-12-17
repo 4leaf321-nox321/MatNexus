@@ -9,10 +9,10 @@
 그 파일은 한 종류(`.mtet`·`.mdss`·`.mdft`)이고 모양이 정해져 있다. 설치할 때마다
 사람이 40줄짜리 정의를 손으로 다시 적게 두면, 그 손이 틀리는 날이 온다.
 
-DMA 쪽(`.mdss`·`.mdft`)은 **아직 안 넣는다.** `definitions.py` 가 적어 둔 규율이
-"파서가 있는 것만 넣는다" 인데, 그것을 넓히면 **읽을 수 있는 것만 넣는다** 이다.
-DMA 는 읽히기는 하지만 담을 시험 종류가 없다 — 정의만 있고 못 쓰는 것이 목록에
-보이면 사용자가 올렸다가 실패한다. 시험 종류와 함께 들어와야 한다.
+DMA 쪽(`.mdss`·`.mdft`)은 처음에 **안 넣었다** — 담을 시험 종류가 없었다(정의만 있고
+못 쓰는 것이 목록에 보이면 사용자가 올렸다가 실패한다). `dma_sweep` 이 들어온 뒤에도
+이 문장이 남아 있었고, 옛 DMA 파일은 사람이 정의를 손으로 적어야 읽혔다. 2026-12-18 에
+넣었다(`legacy_dma`).
 
 ## 단위를 프로파일이 선언한다
 
@@ -138,6 +138,75 @@ LEGACY_TENSILE_DEFINITION: dict[str, Any] = {
         "Technical Data Record Name",
         "Tensile Data ID",
     ],
+}
+
+#: 옛 앱의 DMA 결과 파일 — 변형률 스윕(`.mdss`) · 주파수-온도 스윕(`.mdft`). 시험 종류는
+#: `dma_sweep`. 장비는 같은 TA DMA850 이고 표 이름 · 열 이름도 TRIOS 것을 그대로 옮겼다 —
+#: 다른 점은 단위가 **열 이름 안에** 있다는 것뿐이다(`.mtet` 과 같다).
+LEGACY_DMA_KEY = "legacy_dma"
+
+#: **옛 앱이 깨뜨린 도(°) 기호.** `.mdft` 의 표 안 열 이름에 U+FFFD 두 글자로 박혀 있다
+#: (`Temperature (��C)` · `Phase angle (��)` · `TTS - master curve (20.0 ��C)`). 메타
+#: 라벨(`Conditioning Temperature (°C)`)과 `.mdss` 의 열은 멀쩡하다 — 옛 앱의 예제 7개를
+#: 바이트로 열어 확인했다(2026-12-18). 읽는 쪽에서 되살리지 않는다 — 깨진 이름을 그대로
+#: 받아 적는 것이 짐작이 없다.
+_BROKEN_DEGREE = "��"
+
+LEGACY_DMA_DEFINITION: dict[str, Any] = {
+    "match": {
+        # 전용 확장자라 확실하지만, 인장과 같이 열 이름을 함께 본다.
+        "extensions": [".mdss", ".mdft"],
+        "header_any": ["Storage modulus (MPa)", "Loss modulus (MPa)"],
+    },
+    # TA DMA850 CSV 와 같은 규칙이다 — 측정 스윕과 장비가 계산한 TTS 를 버리지도 섞지도
+    # 않는다. 기준 온도는 깨진 도 기호도 받는다(`(20.0 ��C)`).
+    "tables": {
+        "mode": "all",
+        "include": "^Temperature Sweep|^Strain Sweep|^Frequency Sweep",
+        "derived": "^TTS",
+        "master_curve": {"pattern": r"\(([\d.]+)\s*(?:°|�+)?\s*C\)", "unit": "degC"},
+    },
+    # **단위가 이름에 있는 열만 적는다.** 단위 없이 오는 이름(`Storage modulus`)을 MPa 로
+    # 짐작해 적으면, Pa 로 적은 파일에서 10⁶ 배 틀린 곡선이 조용히 만들어진다. 안 적으면
+    # 단위를 모르는 열로 남아 등록이 「단위가 정의와 맞지 않습니다」 로 멈춘다 — 그쪽이
+    # 고칠 수 있는 실패다.
+    "columns": {
+        "#": {"skip": True},
+        "Angular frequency (rad/s)": {"channel": "angular_frequency", "unit": "rad/s"},
+        "Frequency (Hz)": {"channel": "frequency", "unit": "Hz"},
+        "Temperature (°C)": {"channel": "temperature", "unit": "°C"},
+        f"Temperature ({_BROKEN_DEGREE}C)": {"channel": "temperature", "unit": "°C"},
+        "Storage modulus (MPa)": {"channel": "storage_modulus", "unit": "MPa"},
+        "Loss modulus (MPa)": {"channel": "loss_modulus", "unit": "MPa"},
+        "Tan(delta)": {"channel": "tan_delta", "unit": "1"},
+        "Oscillation strain (%)": {"channel": "oscillation_strain", "unit": "%"},
+        "Oscillation stress (MPa)": {"channel": "oscillation_stress", "unit": "MPa"},
+        "Step time (s)": {"channel": "step_time", "unit": "s"},
+        "Phase angle (°)": {"channel": "phase_angle", "unit": "°"},
+        f"Phase angle ({_BROKEN_DEGREE})": {"channel": "phase_angle", "unit": "°"},
+        "Complex modulus (MPa)": {"channel": "complex_modulus", "unit": "MPa"},
+    },
+    # 시편 치수 — `.mtet` 처럼 단위가 이름에만 있다(`Length (mm)` 옆의 값은 `50.0`).
+    "specimen": {
+        "Length (mm)": {"key": "specimen_length", "unit": "mm"},
+        "Width (mm)": {"key": "specimen_width", "unit": "mm"},
+        "Thickness (mm)": {"key": "specimen_thickness", "unit": "mm"},
+    },
+    # 옛 앱은 시험일을 ISO 날짜(`2024-07-17`)로 적는다 — 형식 선언이 필요 없다.
+    "record": {
+        "Operator": {"field": "operator"},
+        "Instrument name": {"field": "instrument"},
+        "rundate": {"field": "tested_at"},
+    },
+    # `dma_sweep` 이 선언한 조건 가운데 파일이 주는 둘. 변형 모드(E·G)는 지그 이름에서
+    # 짐작하지 않는다 — 사람이 고른다.
+    "conditions": {
+        "Initial/preload force (N)": {"field": "preload", "unit": "N"},
+        "Geometry name": {"field": "clamp"},
+    },
+    "identity": {"Specimen Number": {"field": "specimen_seq_no"}},
+    # `metadata` 를 안 적는다 — **전부 보관한다.** 옛 앱에서 옮기는 것이라 스윕 설정
+    # (`Oscillation Sweep …`)까지 버릴 까닭이 없다.
 }
 
 #: TA DMA850 이 TRIOS 로 내보낸 CSV. 시험 종류는 `dma_sweep`.
@@ -332,6 +401,14 @@ BUILTIN_FORMAT_PROFILES: list[tuple[str, str, str, str, dict[str, Any]]] = [
         "tensile",
         "MaterialAppVer2 가 남긴 JSON. 곡선과 함께 그 앱이 계산한 값도 요약으로 들어온다.",
         LEGACY_TENSILE_DEFINITION,
+    ),
+    (
+        LEGACY_DMA_KEY,
+        "옛 앱 DMA 결과 (.mdss · .mdft)",
+        "dma_sweep",
+        "MaterialAppVer2 가 남긴 JSON. 변형률 스윕 · 주파수-온도 스윕과 장비가 계산한 TTS "
+        "결과가 함께 들어온다.",
+        LEGACY_DMA_DEFINITION,
     ),
     (
         TA_DMA850_KEY,

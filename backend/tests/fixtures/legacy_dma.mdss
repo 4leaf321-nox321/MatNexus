@@ -1,0 +1,43 @@
+{
+  "dma-test-strain-sweep": {
+    "None": {},
+    "Test Condition": {
+      "Specimen Number": "1",
+      "Initial/preload force (N)": "0.1",
+      "Conditioning Temperature (°C)": "25",
+      "Oscillation Frequency (Hz)": "1",
+      "Oscillation Sweep Initial Strain (%)": "0.001",
+      "Oscillation Sweep End Strain (%)": "0.01"
+    },
+    "Test Result": {
+      "rundate": "2024-07-17",
+      "Instrument name": "DMA850-00913",
+      "Instrument location": "LAB-1",
+      "Operator": "홍길동",
+      "Sample name": "StrainSweep SECC 1.00t TD Try1",
+      "Geometry name": "3 Point Bending Clamp",
+      "Procedure name": "DMA Conditioning Preload, DMA Oscillatory Strain Sweep",
+      "proceduresegments": "DMA Oscillatory Strain Sweep",
+      "Length (mm)": "50.0",
+      "Width (mm)": "4.938",
+      "Thickness (mm)": "0.989",
+      "DMA Test (Strain Sweep) Raw Data": {
+        "Strain Sweep - 2": {
+          "#": ["1", "2", "3"],
+          "Angular frequency (rad/s)": ["6.28319", "6.28319", "6.28319"],
+          "Step time (s)": ["11.6220", "24.6220", "37.6220"],
+          "Temperature (°C)": ["25.00", "25.05", "25.13"],
+          "Oscillation strain (%)": ["9.99711e-4", "2.00024e-3", "2.99966e-3"],
+          "Oscillation stress (MPa)": ["2.01190", "4.05067", "6.10290"],
+          "Tan(delta)": ["", "", ""],
+          "Storage modulus (MPa)": ["201242", "202502", "203445"],
+          "Loss modulus (MPa)": ["1577.45", "1651.03", "1756.78"]
+        }
+      }
+    },
+    "Data Information": {
+      "Technical Data Record Name": "3_4_5_6",
+      "DMA Strain Sweep Data ID": "DMAStrainSweepData_SAMPLE_1"
+    }
+  }
+}
