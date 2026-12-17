@@ -159,6 +159,59 @@ function Start-KnownServices([string[]]$names) {
     }
 }
 
+<#
+서버가 **정말 답하는지** 본다(2026-12-18) — 서비스가 Running 이라고 앱이 뜬 것은 아니다.
+install.ps1 에 같은 함수가 있다(스크립트마다 따로 돈다 — Invoke-Native 와 같다).
+
+전에는 서비스를 시작한 것만으로 「서비스로 다시 떴습니다」 를 찍었다. 앱이 기동 중에 죽어도
+(.env 오타 · DB 비밀번호 · 빠진 패키지) NSSM 은 되살리기를 되풀이할 뿐 서비스는 Running 으로
+보이고, 그 사실은 사용자가 화면을 열 때에야 드러났다.
+
+`/api/health` 는 DB 까지 찔러 보고 버전을 함께 준다. **버전이 배포한 것과 다르면** 옛
+프로세스가 포트를 쥐고 답하는 것이다 — 답은 오는데 새 코드가 아니다. 결과만 말하고 멈추지
+않는다(종료 코드도 그대로다): 파일은 이미 바뀌었고, 무엇을 할지는 로그를 본 사람이 정한다.
+#>
+function Wait-Health([int]$Port, [string]$Expected, [int]$TimeoutSec = 120) {
+    $url = "http://127.0.0.1:$Port/api/health"
+    Write-Log "서버가 답하는지 확인 — $url (최대 ${TimeoutSec}초)"
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $last = '답이 없습니다'
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $body = Invoke-RestMethod -UseBasicParsing -Uri $url -TimeoutSec 5
+            if ($Expected -and $body.version -ne $Expected) {
+                $last = "답은 오는데 버전이 $($body.version) 입니다(배포한 것은 $Expected) — 옛 프로세스가 포트를 쥐고 있을 수 있습니다"
+            } else {
+                Write-Log "서버가 답합니다 — $($body.version), DB $($body.database)"
+                return $true
+            }
+        } catch {
+            $code = $null
+            if ($_.Exception.Response) {
+                try { $code = [int]$_.Exception.Response.StatusCode } catch { $code = $null }
+            }
+            if ($code -eq 503) {
+                $last = "앱은 떴는데 DB 를 못 찌릅니다(503) — $($_.ErrorDetails.Message)"
+            } else {
+                $last = "답이 없습니다 — $($_.Exception.Message)"
+            }
+        }
+        Start-Sleep -Seconds 3
+    }
+    Write-Warning "서버가 ${TimeoutSec}초 안에 제대로 답하지 않았습니다: $last"
+    return $false
+}
+
+# 배포는 포트를 매개변수로 안 받는다 — 설치가 .env 에 적어 둔 것을 읽는다(watchdog.ps1 과 같다).
+function Read-AppPort {
+    $envFile = Join-Path $AppPath 'backend\.env'
+    if (Test-Path $envFile) {
+        $line = Select-String -Path $envFile -Pattern '^\s*PORT\s*=\s*(\d+)' | Select-Object -First 1
+        if ($line) { return [int]$line.Matches[0].Groups[1].Value }
+    }
+    return 8010
+}
+
 # 폴더가 잠겨 있으면 시작 전에 멈춘다.
 #
 # **루트에 파일을 써 보는 것으로는 부족하다.** 실측: run_server.ps1 이 작업
@@ -801,13 +854,22 @@ function Invoke-OpsReport {
 $installed = Get-Content (Join-Path $AppPath 'BUILD_INFO.txt') -ErrorAction SilentlyContinue |
     Where-Object { $_ -match '^version=' }
 if ($installed) { Write-Log ("배포한 버전: " + ($installed -replace '^version=', '')) }
+$deployedVersion = if ($installed) { (@($installed)[0] -replace '^version=', '').Trim() } else { '' }
 
 Write-Log '배포 완료'
 Write-Host ''
 if ($installedServices.Count -gt 0) {
     Start-KnownServices $runningServices
     $stayed = @($installedServices | Where-Object { $runningServices -notcontains $_ })
-    if ($runningServices.Count -gt 0) {
+    if ($runningServices -contains 'MatNexus') {
+        # 「다시 떴습니다」 는 서버가 새 버전으로 답한 뒤에만 말한다(위 Wait-Health).
+        if (Wait-Health (Read-AppPort) $deployedVersion) {
+            Write-Host '서비스로 다시 떴습니다 — 창을 열 필요가 없습니다.'
+        } else {
+            Write-Warning "로그:  $($AppPath)_data\logs\service-server.log  ·  상태:  .\service.ps1 -AppPath '$AppPath' -Action Status"
+            Write-Warning "고쳐지지 않으면 직전 버전으로:  .\rollback.ps1 -AppPath '$AppPath'"
+        }
+    } elseif ($runningServices.Count -gt 0) {
         Write-Host '서비스로 다시 떴습니다 — 창을 열 필요가 없습니다.'
     }
     if ($stayed.Count -gt 0) {

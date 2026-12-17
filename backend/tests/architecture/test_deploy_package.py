@@ -143,6 +143,27 @@ def test_배포가_부르는_백엔드_스크립트가_전부_있다() -> None:
     assert not missing, missing
 
 
+def test_서버_이전_절차가_배포의_씨앗과_채움을_다_돌린다() -> None:
+    """`docs/서버 이전.md` 는 배포를 안 거치고 손으로 마이그레이션 · 씨앗을 돌린다(2026-12-18).
+
+    그 목록이 넷(alembic · 가이드 · 카탈로그 · 의미 검색 표)에 멈춰 있는 동안 배포는 채움
+    (`backfill_*`) · 알림 규칙 · 정의판 · 공지를 더했고, 새 서버는 다음 갱신 배포 때까지 그것이
+    비었다. 배포가 부르는 스크립트는 이전 절차에도 있어야 한다.
+    """
+    import re
+
+    text = (DEPLOY_SCRIPTS / "deploy.ps1").read_text(encoding="utf-8-sig")
+    called = set(re.findall(r"scripts\\([a-z][A-Za-z_]+\.py)", text))
+    called |= set(re.findall(r"'([a-z][a-z_]+\.py)'", text))
+    assert {"refresh_builtins.py", "backfill_run_dimensions.py"} <= called, called
+    guide = (ROOT / "docs" / "서버 이전.md").read_text(encoding="utf-8")
+    missing = sorted(name for name in called if f"scripts\\{name}" not in guide)
+    assert not missing, (
+        f"서버 이전.md 가 배포의 {', '.join(missing)} 를 안 돌립니다 — "
+        "6번(마이그레이션과 씨앗)에 deploy.ps1 과 같은 차례로 더하세요."
+    )
+
+
 def test_읽기만_하는_보고서는_서비스를_띄운_뒤에_돈다() -> None:
     """서비스를 내린 채 보고서를 기다리지 않는다(2026-11-16 운영 배포).
 

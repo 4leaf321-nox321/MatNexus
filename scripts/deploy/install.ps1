@@ -105,6 +105,48 @@ function Invoke-Native {
     if ($code -ne 0) { throw "$FailureMessage (exit $code)" }
 }
 
+<#
+서버가 **정말 답하는지** 본다(2026-12-18) — 서비스가 Running 이라고 앱이 뜬 것은 아니다.
+deploy.ps1 에 같은 함수가 있다(스크립트마다 따로 돈다 — Invoke-Native 와 같다).
+
+전에는 서비스를 등록한 것만으로 「설치 완료 — 이미 떠 있습니다」 를 찍었다. 앱이 기동 중에
+죽어도(.env 오타 · DB 비밀번호 · 빠진 패키지) NSSM 은 되살리기를 되풀이할 뿐 서비스는
+Running 으로 보이고, 그 사실은 사용자가 화면을 열 때에야 드러났다.
+
+`/api/health` 는 DB 까지 찔러 보고 버전을 함께 준다. **버전이 깐 것과 다르면** 옛 프로세스가
+포트를 쥐고 답하는 것이다. 결과만 말하고 멈추지 않는다(종료 코드도 그대로다).
+#>
+function Wait-Health([int]$Port, [string]$Expected, [int]$TimeoutSec = 120) {
+    $url = "http://127.0.0.1:$Port/api/health"
+    Write-Log "서버가 답하는지 확인 — $url (최대 ${TimeoutSec}초)"
+    $deadline = (Get-Date).AddSeconds($TimeoutSec)
+    $last = '답이 없습니다'
+    while ((Get-Date) -lt $deadline) {
+        try {
+            $body = Invoke-RestMethod -UseBasicParsing -Uri $url -TimeoutSec 5
+            if ($Expected -and $body.version -ne $Expected) {
+                $last = "답은 오는데 버전이 $($body.version) 입니다(배포한 것은 $Expected) — 옛 프로세스가 포트를 쥐고 있을 수 있습니다"
+            } else {
+                Write-Log "서버가 답합니다 — $($body.version), DB $($body.database)"
+                return $true
+            }
+        } catch {
+            $code = $null
+            if ($_.Exception.Response) {
+                try { $code = [int]$_.Exception.Response.StatusCode } catch { $code = $null }
+            }
+            if ($code -eq 503) {
+                $last = "앱은 떴는데 DB 를 못 찌릅니다(503) — $($_.ErrorDetails.Message)"
+            } else {
+                $last = "답이 없습니다 — $($_.Exception.Message)"
+            }
+        }
+        Start-Sleep -Seconds 3
+    }
+    Write-Warning "서버가 ${TimeoutSec}초 안에 제대로 답하지 않았습니다: $last"
+    return $false
+}
+
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $dataPath = $AppPath + '_data'
 $dsn = "postgresql+psycopg://${DbUser}:${DbPassword}@${DbHost}:${DbPort}/${DbName}"
@@ -313,10 +355,21 @@ $installed = Get-Content (Join-Path $AppPath 'BUILD_INFO.txt') -ErrorAction Sile
     Where-Object { $_ -match '^version=' }
 if ($installed) { Write-Log ("배포한 버전: " + ($installed -replace '^version=', '')) }
 
+# --- 10. 답하는지 --------------------------------------------------------------
+# 서비스로 띄웠으면 서버가 깐 버전으로 답하는지 본다(위 Wait-Health). 콘솔로 띄울 때는 아직
+# 아무것도 안 떠 있으므로 안 본다.
+$healthy = $false
+if ($serviceRegistered) {
+    $expected = if ($installed) { (@($installed)[0] -replace '^version=', '').Trim() } else { '' }
+    $healthy = Wait-Health $Port $expected
+}
+
 Write-Host '설치 완료.'
 Write-Host ''
-if ($serviceRegistered) {
-    Write-Host "  서비스      : MatNexus · MatNexusWorker · MatNexusMcp — 이미 떠 있습니다 (.\service.ps1 -AppPath '$AppPath' -Action Status)"
+if ($serviceRegistered -and $healthy) {
+    Write-Host "  서비스      : MatNexus · MatNexusWorker · MatNexusMcp — 떠서 답합니다 (.\service.ps1 -AppPath '$AppPath' -Action Status)"
+} elseif ($serviceRegistered) {
+    Write-Warning "서비스는 등록했지만 서버가 답하지 않습니다 — 로그: $dataPath\logs\service-server.log · 상태: .\service.ps1 -AppPath '$AppPath' -Action Status"
 } else {
     Write-Host "  시작        : cd '$AppPath' ; .\run_server.ps1   (워커 .\run_worker.ps1 · MCP .\run_mcp.ps1)"
 }
