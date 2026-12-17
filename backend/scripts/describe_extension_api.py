@@ -8,7 +8,7 @@
 확장을 붙이려는 사람이 알아야 하는 것 — 처리 단계가 받는 열 이름, 앞 단계가 내는
 스칼라, 적합식이 맞추는 축, 카드 블록이 담는 값, 렌더러가 먹는 블록 — 은 전부 코드가
 이미 안다(`makes_columns` · `makes_values` · `Family.x_column` · `BlockSpec.produces` ·
-`Renderer.needs`). 사람에게 안 보였을 뿐이다(2026-09-13, [계획] 계산 확장 §3).
+`Renderer.needs`). 사람에게 안 보였을 뿐이다(2026-09-13, [완료] 계산 확장 §3).
 
 손으로 쓰면 뒤처진다(`dependents.py` 의 교훈). 그래서 여기서 만들고, 아키텍처 시험이
 저장본과 대조한다 — `openapi.json` 과 같은 방식.
@@ -73,7 +73,7 @@ def build() -> str:
         "**생성된 문서다.** `python scripts/describe_extension_api.py` 가 레지스트리에서 만든다 —",
         "손으로 고치지 않는다(아키텍처 시험이 대조한다). 붙이는 방법은",
         "[backend/extensions/README.md](../backend/extensions/README.md), 왜 이렇게 나뉘는지는",
-        "[[계획] 계산 확장](%5B계획%5D%20계산%20확장.md).",
+        "[[완료] 계산 확장](%5B완료%5D%20계산%20확장.md).",
         "",
         "## 창구 — 전부 `backend/extensions/<이름>/__init__.py` 에서 부른다",
         "",

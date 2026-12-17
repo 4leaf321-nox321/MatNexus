@@ -1,4 +1,10 @@
-# [계획] MaterialTwin 이식
+# [완료] MaterialTwin 이식
+
+> **[완료] 2026-12-18 전반 점검.** 단계는 아래 진행 기록대로 들어갔다. 원본에 있던 것
+> 가운데 안 옮긴 둘 — LS-DYNA `*MAT_006`(점탄성) 렌더러와 기본 `*MAT_024` 덱의
+> 열팽창(CTE) 곡선 — 은 [backlog](backlog.md) 로 옮겼다. 문헌 연결의 권한(「재료
+> 편집과 동일」)은 그 뒤 [ADR 0035](adr/0035-보기는-모두에게-고치기는-사람에게.md) 의
+> `permissions.require_edit` 한 판정이 됐다.
 
 2026-09-05. `materialtwin-20260905/` (MaterialTwin 스냅샷, 커밋 6e45b40)를 조사해
 MatNexus 로 무엇을 받을지 정한 계획. 전 기능 우열 비교표는

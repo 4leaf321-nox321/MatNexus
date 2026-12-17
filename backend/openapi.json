@@ -13267,7 +13267,7 @@
         "type": "object"
       },
       "DeckRequirementsOut": {
-        "description": "**코드에 있던 관계 셋**을 지도에 싣는다(2026-09-16, [계획] 온톨로지 고도화 §2-A).\n\n표가 아니라 레지스트리에 사는 사실이라 `relations` 의 마디·관계로는 못 걷는다 —\n대신 여기 정적으로 적어 AI 가 「이 형식엔 무엇이 필요하고, 그 블록은 어느 시험이\n내고, 어느 문헌 물성이 채우나」 를 한 번에 읽는다. 재료 하나에 대어 본 답은\n`GET /fitting/materials/{id}/deck-readiness`.",
+        "description": "**코드에 있던 관계 셋**을 지도에 싣는다(2026-09-16, [완료] 온톨로지 고도화 §2-A).\n\n표가 아니라 레지스트리에 사는 사실이라 `relations` 의 마디·관계로는 못 걷는다 —\n대신 여기 정적으로 적어 AI 가 「이 형식엔 무엇이 필요하고, 그 블록은 어느 시험이\n내고, 어느 문헌 물성이 채우나」 를 한 번에 읽는다. 재료 하나에 대어 본 답은\n`GET /fitting/materials/{id}/deck-readiness`.",
         "properties": {
           "block_fills": {
             "additionalProperties": {

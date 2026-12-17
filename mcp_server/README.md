@@ -1,7 +1,7 @@
 # MatNexus MCP 서버
 
 AI(Claude 등)가 MatNexus 의 재료·물성을 직접 묻게 하는 자리. 설계 판단은
-[docs/[계획] MCP 서버.md](../docs/%5B%EA%B3%84%ED%9A%8D%5D%20MCP%20%EC%84%9C%EB%B2%84.md)
+[docs/[완료] MCP 서버.md](../docs/%5B%EC%99%84%EB%A3%8C%5D%20MCP%20%EC%84%9C%EB%B2%84.md)
 에 있다.
 
 **이 서버는 권한을 판정하지 않는다.** 받은 토큰을 백엔드로 넘기기만 하고, 무엇을
