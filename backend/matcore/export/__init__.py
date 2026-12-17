@@ -112,6 +112,26 @@ class Need:
     말해 놓고 렌더러가 거절한다(2026-09-05 실측: 속도가 하나뿐인 카드에 abaqus_rate)."""
     optional: bool = False
     """없어도 덱은 나온다. **다만 덱에 그 사실을 적는다** — 밀도가 그렇다."""
+    any_of: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    """이 블록의 값이 **하나라도** 주어진 것 가운데 하나여야 한다 —
+    `(("family", ("johnson_cook_static",)), ("label", ("Johnson-Cook",)))`.
+
+    블록이 있다고 다 먹는 것은 아니다 — Voce 로 맞춘 경화 블록은 Johnson-Cook 덱이 A·B·n 을 못
+    꺼낸다. 전에는 블록이 있느냐만 봐서 Voce 카드의 형식 목록에 JC 형식이 떴고, 누르면 렌더러가
+    거절했다(2026-12-18). 갈래가 여럿인 것은 옛 카드 때문이다 — 식 키가 없으면 이름으로
+    본다."""
+    why: str = ""
+    """`any_of` 가 안 맞을 때 사람에게 할 말 — 「Johnson-Cook 으로 맞춘 카드에서만 A·B·n 을
+    낸다」. 비우면 값 이름과 받는 것을 늘어놓는다. 내보내기는 이 말 하나로 거절한다 —
+    「푸아송비 · 밀도가 없다」 는 일반 문구를 붙이면 엉뚱한 것을 고치게 된다."""
+
+
+def _off_formula(deck: Deck, need: Need) -> bool:
+    """블록은 있는데 `any_of` 가 하나도 안 맞는다 — 다른 식으로 맞춘 블록이다."""
+    if not need.any_of or not deck.has(need.block):
+        return False
+    values = deck.values(need.block)
+    return not any(values.get(key) in allowed for key, allowed in need.any_of)
 
 
 @dataclass(frozen=True)
@@ -379,6 +399,42 @@ def _resolve(target: str | Renderer) -> Renderer | None:
     return target
 
 
+def need_gaps(
+    deck: Deck, need: Need, label: Callable[..., str] | None = None
+) -> tuple[str, ...]:
+    """이 요구 하나에서 덱에 **모자란 것**. 사람이 읽는 이름으로, 없으면 빈 튜플.
+
+    형식 목록(`missing_for`)과 재료의 덱 준비도(`fitting.readiness`)가 같은 판정을 쓴다 —
+    전에는 둘이 같은 고리를 따로 들고 있어, 조건을 하나 더하면 한쪽만 고쳐질 자리였다. 이름표만
+    부르는 쪽이 고른다(`label(block)` · `label(block, key)`). `optional` 은 부르는 쪽이 거른다.
+    """
+    name = label or _label
+    if not deck.has(need.block):
+        return (name(need.block),)
+    values = deck.values(need.block)
+    gaps = [name(need.block, key) for key in need.values if values.get(key) is None]
+    if need.rows_min and len(deck.rows(need.block)) < need.rows_min:
+        gaps.append(f"{name(need.block)}(표 {need.rows_min}줄 이상)")
+    for key, floor in need.at_least:
+        found = values.get(key)
+        if found is None or float(found) < floor:
+            gaps.append(f"{name(need.block, key)} {floor:g} 이상")
+    if _off_formula(deck, need):
+        gaps.append(_off_text(need, name))
+    return tuple(gaps)
+
+
+def _off_text(need: Need, name: Callable[..., str] | None = None) -> str:
+    """`any_of` 가 안 맞을 때의 말 — `why` 가 있으면 그것, 없으면 값 이름과 받는 것."""
+    if need.why:
+        return need.why
+    name = name or _label
+    wanted = " 또는 ".join(
+        f"{name(need.block, key)} {' · '.join(allowed)}" for key, allowed in need.any_of
+    )
+    return f"{name(need.block)}({wanted})"
+
+
 def missing_for(deck: Deck, format_key: str | Renderer) -> tuple[str, ...]:
     """이 형식으로 내보내려면 덱에 더 있어야 하는 것. 사람이 읽는 이름으로.
 
@@ -390,21 +446,8 @@ def missing_for(deck: Deck, format_key: str | Renderer) -> tuple[str, ...]:
         return ()
     missing: list[str] = []
     for need in target.needs:
-        if need.optional:
-            continue
-        if not deck.has(need.block):
-            missing.append(_label(need.block))
-            continue
-        values = deck.values(need.block)
-        missing.extend(
-            _label(need.block, key) for key in need.values if values.get(key) is None
-        )
-        if need.rows_min and len(deck.rows(need.block)) < need.rows_min:
-            missing.append(f"{_label(need.block)}(표 {need.rows_min}줄 이상)")
-        for key, floor in need.at_least:
-            found = values.get(key)
-            if found is None or float(found) < floor:
-                missing.append(f"{_label(need.block, key)} {floor:g} 이상")
+        if not need.optional:
+            missing.extend(need_gaps(deck, need))
     # **필수 요구가 없어도 읽을 블록 하나는 있어야 한다**(2026-11-14, VOC 47). 요구가
     # 선택뿐이거나 없는 정의가 모든 카드의 형식 목록에 떠, 그 블록이 없는 카드로 내면 빈 파일이
     # 나왔다. 읽는 블록을 모르는 형식(중립 JSON)은 그대로 둔다 — 무엇이든 싣는다.
@@ -2505,6 +2548,15 @@ def render(
     # **모자란 것 검사가 여기 한 곳에 있다.** 형식마다 흩어져 있으면 새 형식이
     # 붙을 때 빠뜨리고, 빠뜨린 형식은 0 을 써서 내보낸다.
     missing = missing_for(deck, target)
+    # 다른 식으로 맞춘 카드면 그 말만 한다 — 값이 모자란 것이 아니라 이 형식의 카드가 아니다.
+    off = [need for need in target.needs if not need.optional and _off_formula(deck, need)]
+    if off:
+        raise ExportError(
+            " ".join(
+                need.why or f"{target.label} 덱이 받는 카드가 아닙니다 — {_off_text(need)}."
+                for need in off
+            )
+        )
     if missing:
         raise ExportError(
             f"{target.label} 덱에 {', '.join(missing)} 가 필요한데 카드에 없습니다. "

@@ -53,6 +53,19 @@ _A, _B, _N = "a", "b", "n"
 #: 이 식의 키(`fitting` 등록부)와 이름. 식 키가 없는 옛 카드는 이름으로만 안다.
 _FAMILY = "johnson_cook_static"
 _LABELS = ("Johnson-Cook", "Johnson-Cook (준정적 항)")
+#: 두 형식이 먹는 경화 블록 — **이 식으로 맞춘 것만.** 전에는 표 줄 수만 봐서 Voce 카드의
+#: 형식 목록에도 떴고, 누르면 `_params` 가 거절했다(2026-12-18). 옛 카드는 식 키가 없어
+#: 이름으로 본다.
+_HARDENING = Need(
+    "hardening",
+    rows_min=3,
+    any_of=(("family", (_FAMILY,)), ("label", _LABELS)),
+    why=(
+        "Johnson-Cook 준정적 항으로 적합한 카드에서만 A·B·n 을 냅니다 — "
+        "다른 식으로 맞춘 카드는 소성 표로 나가는 형식(LS-DYNA *MAT_024 · Radioss LAW36)을 "
+        "쓰세요."
+    ),
+)
 
 
 def _params(deck: Deck) -> dict[str, float]:
@@ -107,7 +120,7 @@ def _params(deck: Deck) -> dict[str, float]:
     needs=(
         # RO 는 자리 있는 필드다 — 동적 해석 솔버라 비울 수 없다(*MAT_024 와 같다).
         Need("elastic", values=("youngs_modulus", "poisson_ratio", "density")),
-        Need("hardening", rows_min=3),
+        _HARDENING,
         # 속도 묶음은 없어도 덱이 나온다. 그 사실은 아래에서 덱에 적는다.
         Need("rate_table", optional=True),
     ),
@@ -186,7 +199,7 @@ def render_dyna_johnson_cook(deck: Deck) -> Rendered:
     keywords=("/MAT/LAW2/", "/UNIT/1", "/END"),
     needs=(
         Need("elastic", values=("youngs_modulus", "poisson_ratio", "density")),
-        Need("hardening", rows_min=3),
+        _HARDENING,
         Need("rate_table", optional=True),
     ),
 )

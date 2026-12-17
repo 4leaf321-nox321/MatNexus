@@ -153,6 +153,42 @@ class Test다른_식의_계수를_안_받는다:
             )
 
 
+class Test형식_목록에_다른_식의_카드는_안_선다:
+    """2026-12-18: 형식 목록(`available_formats`)이 경화 표의 줄 수만 봐서 Voce 카드에도 JC
+    형식 둘이 떴다 — 누르면 위의 거절을 받았다. 누르기 전에 알아야 한다."""
+
+    @staticmethod
+    def _with(values: dict[str, object], rows: list[dict[str, object]]) -> Deck:
+        made = deck(rows=rows)
+        hardening = {**made.blocks["hardening"], "values": values}
+        return Deck(name="X", solver_id=1, blocks={**made.blocks, "hardening": hardening})
+
+    def test_Voce_카드에는_JC_형식이_안_서고_까닭이_남는다(self) -> None:
+        from matcore import export
+
+        voce = self._with({"family": "voce", "label": "Voce"}, VOCE_ROWS)
+        offered = export.available_formats(voce)
+        assert KEY not in offered and "openradioss_johnson_cook" not in offered
+        assert "dyna_elastic" in offered, "블록을 읽는 다른 형식까지 막으면 안 된다"
+        (why,) = export.missing_for(voce, KEY)
+        assert "MAT_024" in why, "대신 쓸 것을 알려 줘야 한다"
+        # 내보내기도 그 말 하나로 거절한다 — 「푸아송비 · 밀도가 없다」 가 섞이면 엉뚱한 것을
+        # 고친다.
+        with pytest.raises(ExportError) as raised:
+            render(KEY, voce)
+        assert str(raised.value) == why
+
+    def test_JC_카드와_식_키_없는_옛_JC_카드에는_선다(self) -> None:
+        from matcore import export
+
+        fitted = self._with(
+            {"family": "johnson_cook_static", "label": "Johnson-Cook (준정적 항)"}, JC_ROWS
+        )
+        legacy = self._with({"label": "Johnson-Cook"}, JC_ROWS)
+        for one in (fitted, legacy):
+            assert {KEY, "openradioss_johnson_cook"} <= set(export.available_formats(one))
+
+
 class TestC_와_기준속도:
     def test_기준_속도가_EPSO_에_실린다(self) -> None:
         """**C 는 기준 속도와 한 몸이다.** 1 로 굳히면 응력이 조용히 어긋난다."""

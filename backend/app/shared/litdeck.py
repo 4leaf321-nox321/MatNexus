@@ -346,7 +346,8 @@ def takes_literature(target: export.Renderer, *, synthesize: bool = False) -> bo
             return False
         if need.block == SYNTHETIC_BLOCK:
             continue
-        if need.at_least or not set(need.values) <= _fillable(need.block):
+        # 값의 크기(`at_least`)나 정해진 식(`any_of`)을 요구하면 문헌 값으로는 장담할 수 없다.
+        if need.at_least or need.any_of or not set(need.values) <= _fillable(need.block):
             return False
     return True
 

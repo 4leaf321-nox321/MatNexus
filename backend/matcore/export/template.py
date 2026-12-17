@@ -987,6 +987,14 @@ def renderer_from_definition(definition: Mapping[str, Any]) -> Any:
         at_least = raw.get("at_least") or {}
         if not isinstance(at_least, Mapping):
             _fail('`needs` 의 at_least 는 {값: 최소} 모양입니다 — {"rate_count": 2}.')
+        any_of = raw.get("any_of") or {}
+        if not isinstance(any_of, Mapping) or not all(
+            isinstance(allowed, list | tuple) and allowed for allowed in any_of.values()
+        ):
+            _fail(
+                "`needs` 의 any_of 는 {값: [받는 것, …]} 모양입니다 — "
+                '{"family": ["johnson_cook_static"]}. 하나라도 맞으면 됩니다.'
+            )
         needs.append(
             Need(
                 block=str(block),
@@ -994,6 +1002,11 @@ def renderer_from_definition(definition: Mapping[str, Any]) -> Any:
                 rows_min=int(raw.get("rows_min", 0)),
                 at_least=tuple((str(key), float(floor)) for key, floor in at_least.items()),
                 optional=bool(raw.get("optional", False)),
+                any_of=tuple(
+                    (str(key), tuple(str(one) for one in allowed))
+                    for key, allowed in any_of.items()
+                ),
+                why=str(raw.get("why") or ""),
             )
         )
 

@@ -2,7 +2,7 @@
 
 연결된 플랫폼은 재료와 솔버만 안다. 전에는 카드를 열어 `available_formats` 를 봐야
 「나오나」 를 알았고, 「왜 안 나오나 · 어디서 채우나」 는 렌더 실패 메시지와 사람의
-머릿속에만 있었다(2026-09-16, [계획] 온톨로지 고도화 §2-A).
+머릿속에만 있었다(2026-09-16, [완료] 온톨로지 고도화 §2-A).
 
 ## 관계 셋을 코드에서 읽는다
 
@@ -92,28 +92,17 @@ class _Gap:
 
 
 def _gaps(deck: export.Deck, target: export.Renderer) -> list[_Gap]:
-    """`export.missing_for` 와 **같은 판정**, 블록 단위로 묶어서."""
+    """`export.missing_for` 와 **같은 판정**(`export.need_gaps`), 블록 단위로 묶어서.
+
+    판정을 베껴 들고 있었다 — 식 조건(`Need.any_of`, 2026-12-18)을 더할 때 이쪽만 빠질 자리라
+    한 함수를 부른다. 이름표만 이쪽 것(「블록 · 값」)이다."""
     out: dict[str, _Gap] = {}
-
-    def gap(block: str) -> _Gap:
-        return out.setdefault(block, _Gap(block=block))
-
     for need in target.needs:
         if need.optional:
             continue
-        if not deck.has(need.block):
-            gap(need.block).what.append(_label(need.block))
-            continue
-        values = deck.values(need.block)
-        for key in need.values:
-            if values.get(key) is None:
-                gap(need.block).what.append(_label(need.block, key))
-        if need.rows_min and len(deck.rows(need.block)) < need.rows_min:
-            gap(need.block).what.append(f"{_label(need.block)}(표 {need.rows_min}줄 이상)")
-        for key, floor in need.at_least:
-            found = values.get(key)
-            if found is None or float(found) < floor:
-                gap(need.block).what.append(f"{_label(need.block, key)} {floor:g} 이상")
+        found = export.need_gaps(deck, need, _label)
+        if found:
+            out.setdefault(need.block, _Gap(block=need.block)).what.extend(found)
     return list(out.values())
 
 

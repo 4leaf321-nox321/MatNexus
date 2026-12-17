@@ -14212,7 +14212,17 @@
           },
           {
             "block": "hardening",
-            "rows_min": 3
+            "rows_min": 3,
+            "any_of": {
+              "family": [
+                "johnson_cook_static"
+              ],
+              "label": [
+                "Johnson-Cook",
+                "Johnson-Cook (준정적 항)"
+              ]
+            },
+            "why": "Johnson-Cook 준정적 항으로 적합한 카드에서만 A·B·n 을 냅니다 — 다른 식으로 맞춘 카드는 소성 표로 나가는 형식(LS-DYNA *MAT_024 · Radioss LAW36)을 쓰세요."
           },
           {
             "block": "rate_table",
@@ -14417,7 +14427,17 @@
           },
           {
             "block": "hardening",
-            "rows_min": 3
+            "rows_min": 3,
+            "any_of": {
+              "family": [
+                "johnson_cook_static"
+              ],
+              "label": [
+                "Johnson-Cook",
+                "Johnson-Cook (준정적 항)"
+              ]
+            },
+            "why": "Johnson-Cook 준정적 항으로 적합한 카드에서만 A·B·n 을 냅니다 — 다른 식으로 맞춘 카드는 소성 표로 나가는 형식(LS-DYNA *MAT_024 · Radioss LAW36)을 쓰세요."
           },
           {
             "block": "rate_table",
