@@ -1547,7 +1547,8 @@ export interface paths {
          *     「그 조건에서 잰 것」 만 답이다.
          *
          *     `min_tier` 는 문헌·사내를 같은 1~4 척도로 거른다(`shared/tiers`). `origins` 는
-         *     세계를 고른다 — 「사내 실측만」 은 `measured`.
+         *     세계를 고른다 — 「사내 실측만」 은 `measured`. 처리에서 사람이 넣은 탄성계수(「직접
+         *     입력」)는 잰 값이 아니라 `entered`(등급 4)다 — 2026-12-17 까지는 `measured` 로 걸렸다.
          *
          *     ## 단위가 필수인 이유
          *
@@ -27783,7 +27784,7 @@ export interface operations {
                 condition_tol?: number | null;
                 /** @description 이 등급 이상만(1 이 가장 좋다). 사내 값도 등급이 있다 */
                 min_tier?: number | null;
-                /** @description `catalog` · `internal` · `measured` 를 쉼표로 — 이 세계만. 비우면 전부 */
+                /** @description `catalog` · `internal` · `measured` · `entered` 를 쉼표로 — 이 세계만. 비우면 전부 */
                 origins?: string | null;
             };
             header?: never;

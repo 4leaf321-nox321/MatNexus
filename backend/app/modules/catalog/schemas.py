@@ -965,7 +965,7 @@ class PropertyHitOut(BaseModel):
 
     world: str
     """`catalog`(문헌) · `internal`(사내 선언) · `measured`(시험으로 잰 값 — 채택된
-    처리 결과)."""
+    처리 결과) · `entered`(처리에서 사람이 넣은 값 — 탄성계수 「직접 입력」, 등급 4)."""
     material_id: uuid.UUID
     material_name: str
     value: float

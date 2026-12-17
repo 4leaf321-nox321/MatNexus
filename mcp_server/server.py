@@ -3414,7 +3414,8 @@ async def property_coverage(ctx: Context, material_id: str) -> dict[str, Any]:
 
     `find_by_property` 의 반대 방향이다. 시험으로 잰 값(`measured`) · 사람이 적은 선언
     (`internal`) · 이어진 문헌 재료의 값(`catalog`)이 **물성 키 하나 아래** 같은 줄 모양으로
-    선다:
+    선다. 처리에서 사람이 숫자로 넣은 탄성계수는 `entered`(등급 4, 잰 값 아님 — `counts.measured`
+    에 안 센다):
 
         properties[].key / name / si_unit
         properties[].entries[]   origin · tier(1 좋음~4) · value_si · count · spread_si
@@ -6737,7 +6738,7 @@ async def find_by_property(
 
         「80 °C 에서」        condition="temperature", condition_unit="degC", condition_near=80
         「믿을 만한 것만」     min_tier=2      (1 이 가장 좋다 — 아래 표)
-        「사내 실측만」        origins="measured"   (catalog · internal · measured 를 쉼표로)
+        「사내 실측만」        origins="measured"   (catalog · internal · measured · entered 를 쉼표로)
 
     조건 키는 `get_ontology().conditions` 에, 근처의 폭은 `condition_tol`(조건 단위, 온도 기본
     ±5 K). **조건 값도 단위가 필수다** — 「80」 만으로는 °C 인지 K 인지 모른다. 조건을 적지
@@ -6750,7 +6751,7 @@ async def find_by_property(
         1  실측 — 제품 문서에 인쇄된 값 · 시험 표본 3 이상 · 밀시트/데이터시트 선언
         2  규격·공인 DB · 시험 표본 1~2
         3  대표값 · 2차 인용 · 문헌에서 옮겨 적음
-        4  계산·추정·가정
+        4  계산·추정·가정 · 처리에 넣은 E
 
     답할 때 등급을 함께 말해라 — 「등급 1(표본 3) 305 MPa」.
 
@@ -6759,8 +6760,8 @@ async def find_by_property(
 
     ## `unit` 은 필수다 — 짐작하지 마라
 
-    값이 SI 로 저장돼 있어 200MPa 는 `200,000,000` 이다. 단위 없이 「200」 을
-    걸면 **8 Pa 짜리가 나온다.** 사용자가 단위를 안 말했으면 **물어봐라** —
+    값이 SI 라 단위 없이 「200」 을 걸면 **8 Pa 짜리가 나온다.** 사용자가 단위를 안
+    말했으면 **물어봐라** —
     문맥에서 짐작한 단위로 답하면 조용히 틀린다.
 
     ## 범위
@@ -6780,12 +6781,13 @@ async def find_by_property(
 
     ## 갈리면 값을 안 찾는다
 
-    `ambiguous` 가 참으로 오면 `candidates` 만 온다 — 어느 물성인지 모른 채 찾은
-    값은 **엉뚱한 물성의 정답**이다. 사용자에게 어느 쪽인지 물어라.
+    `ambiguous` 가 참이면 `candidates` 만 온다 — **엉뚱한 물성의 정답**을 내지 않게
+    사용자에게 어느 쪽인지 물어라.
 
     ## 결과를 읽을 때
 
     `world` 가 `catalog` 면 문헌값, `internal` 이면 사내 재료에 사람이 적은 값,
+    `entered` 면 처리에 사람이 넣은 E(잰 값 아님),
     **`measured` 면 시험으로 잰 값**(채택된 처리 결과 — 셋 중 제일 믿을 만하다).
     잰 값은 **재료·방법별로 묶여** 온다: `count` 가 시편 수, `spread` 가 표준편차,
     `method` 가 어떻게 쟀는지(「항복강도 · offset_strain=0.002」). **방법이 다르면

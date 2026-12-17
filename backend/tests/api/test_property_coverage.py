@@ -1,10 +1,12 @@
 """물성 지도 — **이 재료에 어떤 물성이 어떤 조건에 어떤 등급으로 있나.**
 
-무는 것이 셋이다.
+무는 것이 넷이다.
 
     세 세계가 같은 줄 모양으로 선다     시험 · 선언 · 이어진 문헌값이 물성 키 하나 아래 모인다
     조건이 표준 키로 붙는다            시험 80 °C 와 문헌 temperature_c 80 이 같은 온도로
     안 이어진 것은 사라지지 않는다      공용어에 없는 항목은 unmapped 에 — 없는 줄 알면 안 된다
+    넣은 E 는 시험이 아니다            처리에서 직접 넣은 탄성계수는 지도의 시험 줄도,
+                                       값 검색의 사내 실측도 아니다
 """
 
 from __future__ import annotations
@@ -23,6 +25,7 @@ from test_condition_search import (
 from test_viscoelastic_api import _dma_run, _sibling_run
 
 from app.modules.catalog.models import CatalogDefinition, CatalogLink, CatalogMaterial
+from app.modules.catalog.ontology_models import PropertyLink
 from app.modules.materials.models import Material
 from app.modules.viscoelastic.models import ModulusTable
 from app.modules.workspaces.models import Workspace
@@ -256,3 +259,260 @@ class Test온도별_탄성률_표:
             299.0
         )
         assert storage[0]["method"] == f"온도별 탄성률 표 · 50줄 중 {TABLE_ROWS_ON_MAP}줄"
+
+
+# --- 처리에서 넣은 탄성계수 -----------------------------------------------------------------
+
+E_KEY = "mechanical.youngs_modulus"
+DECLARED = {"method": "manual", "manual_modulus": "@declared_youngs_modulus"}
+
+
+def _e_runs(
+    db: Session, workspace: Workspace, *, name: str, made: list[tuple[dict[str, Any], float]]
+) -> Material:
+    """인장 시험마다 채택된 결과 하나 — 탄성계수 단계의 옵션과 그 결과의 E 만 다르다."""
+    from app.modules.materials.models import Sample, Specimen
+    from app.modules.processing.models import ProcessingResult
+    from app.modules.tests.definitions import ensure_builtin_test_types
+    from app.modules.tests.models import TestRun, TestType
+
+    ensure_builtin_test_types(db)
+    tensile = db.scalar(select(TestType).where(TestType.key == "tensile"))
+    assert tensile is not None
+    material = Material(record_name=name, family="Metal", category="Steel", grade=name)
+    db.add(material)
+    db.flush()
+    sample = Sample(
+        workspace_id=workspace.id, material_id=material.id, seq_no=1, record_name=f"{name}_S1"
+    )
+    db.add(sample)
+    db.flush()
+    for index, (options, modulus) in enumerate(made, start=1):
+        specimen = Specimen(
+            workspace_id=workspace.id,
+            sample_id=sample.id,
+            seq_no=index,
+            orientation="MD",
+            record_name=f"{name}_MD_{index:02d}",
+        )
+        db.add(specimen)
+        db.flush()
+        run = TestRun(
+            workspace_id=workspace.id,
+            specimen_id=specimen.id,
+            test_type_id=tensile.id,
+            seq_no=1,
+            record_name=f"{name}_MD_{index:02d}__TEN_01",
+            conditions={"temperature": 296.15},
+        )
+        db.add(run)
+        db.flush()
+        result = ProcessingResult(
+            test_run_id=run.id,
+            source_curve_key="raw",
+            storage_path="test/none.parquet",
+            row_count=0,
+            sha256="0" * 64,
+            byte_size=0,
+            steps_snapshot=[{"plugin": "tensile.elastic_modulus", "options": options}],
+            scalars=[
+                {"key": "youngs_modulus", "value": modulus},
+                {"key": "proof_stress", "value": 300e6},
+            ],
+            # 실제로는 참조가 숫자로 풀린 채 남는다 — 판정은 `steps_snapshot` 만 본다.
+            stages=[
+                {
+                    "plugin": "tensile.elastic_modulus",
+                    "options": {**options, "manual_modulus": modulus}
+                    if options.get("method") == "manual"
+                    else options,
+                }
+            ],
+        )
+        db.add(result)
+        db.flush()
+        run.adopted_result_id = result.id
+    db.commit()
+    return material
+
+
+def _link_modulus_item(db: Session) -> None:
+    """선언 항목 「탄성계수」 를 문헌 키에 같은 물성으로 — 그래야 선언 줄이 지도에 선다."""
+    from app.modules.vocabulary.models import Vocabulary, VocabularyTerm
+
+    axis = db.scalar(select(Vocabulary).where(Vocabulary.slug == "property_item"))
+    assert axis is not None
+    term = VocabularyTerm(
+        vocabulary_id=axis.id,
+        value="탄성계수",
+        normalized="탄성계수",
+        attributes={"dimension": "stress"},
+    )
+    db.add(term)
+    db.flush()
+    db.add(PropertyLink(property_key=E_KEY, term_id=term.id, kind="same_as"))
+    db.commit()
+
+
+def test_재료에_적은_E_를_넣은_결과는_시험_줄이_아니라_선언_줄로_선다(
+    client: TestClient, db: Session, admin_headers: dict[str, str], workspace: Workspace
+) -> None:
+    """2026-12-17: 18점 곡선이라 E 를 「직접 입력」 의 `@declared_youngs_modulus` 로 돌린
+    결과 셋이 그 선언값을 「시험 · 등급 1」 로 세웠다 — 승인으로도 못 오르는 실측 자리다.
+    같은 값은 이미 선언 줄이 제 등급(규격 2)으로 든다."""
+    _link_modulus_item(db)
+    material = _e_runs(db, workspace, name="MAP_E_DECL", made=[(DECLARED, 206e9)] * 3)
+    material.declared_properties = [
+        {
+            "item": "탄성계수",
+            "source": "standard",
+            "reference": "EN 1993-1-2 표 3.1",
+            "points": [{"value_si": 206e9, "temperature_k": 296.15}],
+        }
+    ]
+    db.commit()
+
+    body = _fetch(client, admin_headers, material.id)
+    rows = {one["key"]: one for one in body["properties"]}
+    (only,) = rows[E_KEY]["entries"]
+    assert only["origin"] == "internal" and only["tier"] == 2
+    # 항복은 곡선에서 잰 값 그대로 — 셈은 그 한 줄이다.
+    assert body["counts"]["measured"] == 1 and body["counts"]["internal"] == 1
+
+
+def test_숫자로_넣은_E_는_입력_등급_4_로_서고_잰_값과_섞이지_않는다(
+    client: TestClient, db: Session, admin_headers: dict[str, str], workspace: Workspace
+) -> None:
+    typed = {"method": "manual", "manual_modulus": 200e9}
+    material = _e_runs(
+        db,
+        workspace,
+        name="MAP_E_TYPED",
+        made=[
+            ({"method": "linear_regression"}, 190e9),
+            (typed, 200e9),
+            (typed, 200e9),
+            (typed, 200e9),
+            # 재료에 적은 값을 넣었는데 그 선언을 지웠다 — 넣은 숫자만 남는다(카드와 같다).
+            (DECLARED, 210e9),
+        ],
+    )
+
+    body = _fetch(client, admin_headers, material.id)
+    lines = {
+        (one["origin"], one["method"]): one
+        for one in {one["key"]: one for one in body["properties"]}[E_KEY]["entries"]
+    }
+    measured = lines[("measured", "youngs_modulus")]
+    assert measured["count"] == 1 and measured["value_si"] == pytest.approx(190e9)
+    entered = lines[("entered", "youngs_modulus · 처리에서 직접 넣은 값")]
+    # **같은 숫자를 셋 넣었다고 실측이 되지 않는다** — 표본 수와 상관없이 등급 4.
+    assert entered["count"] == 3 and entered["tier"] == 4
+    assert entered["value_si"] == pytest.approx(200e9) and entered["ref_kind"] == "test_run"
+    orphan = lines[
+        ("entered", "youngs_modulus · 처리에서 재료에 적은 값을 넣음(그 선언은 지금 없음)")
+    ]
+    assert orphan["tier"] == 4 and orphan["value_si"] == pytest.approx(210e9)
+    assert len(lines) == 3
+    # 잰 값은 E 한 줄 · 항복 한 줄 — 넣은 값은 세지 않는다.
+    assert body["counts"]["measured"] == 2
+
+
+# --- 값 검색도 같은 판정 ---------------------------------------------------------------------
+
+
+def _e_search(
+    client: TestClient, db: Session, headers: dict[str, str], **params: Any
+) -> dict[tuple[str, str], dict[str, Any]]:
+    """「탄성계수 150~250 GPa」 — (재료, 세계) 로 편 줄."""
+    if db.scalar(select(CatalogDefinition).where(CatalogDefinition.key == E_KEY)) is None:
+        db.add(
+            CatalogDefinition(
+                key=E_KEY,
+                domain="mechanical",
+                name="탄성계수",
+                si_unit="Pa",
+                value_type="number",
+            )
+        )
+        db.commit()
+    got = client.get(
+        "/api/catalog/properties/search",
+        params={"q": E_KEY, "unit": "GPa", "min": 150, "max": 250, **params},
+        headers=headers,
+    )
+    assert got.status_code == 200, got.text
+    lines: dict[tuple[str, str], dict[str, Any]] = {}
+    for one in got.json()["hits"]:
+        assert (one["material_name"], one["world"]) not in lines, "같은 세계에 두 줄"
+        lines[(one["material_name"], one["world"])] = one
+    return lines
+
+
+def test_값_검색의_사내_실측에_숫자로_넣은_E_가_걸리지_않는다(
+    client: TestClient, db: Session, admin_headers: dict[str, str], workspace: Workspace
+) -> None:
+    """2026-12-17: 같은 판정이 값 검색에는 없어, 직접 친 205 GPa 셋이 「사내 실측만」 에
+    등급 1(표본 3)로 걸렸다 — 방법 칸에 `method=manual` 이 적혀 있었을 뿐이다."""
+    typed = {"method": "manual", "manual_modulus": 200e9}
+    _e_runs(
+        db,
+        workspace,
+        name="SEARCH_E_TYPED",
+        made=[
+            ({"method": "linear_regression"}, 190e9),
+            (typed, 200e9),
+            (typed, 200e9),
+            (typed, 200e9),
+        ],
+    )
+
+    only_measured = _e_search(client, db, admin_headers, origins="measured")
+    (hit,) = only_measured.values()
+    assert hit["world"] == "measured" and hit["value"] == pytest.approx(190)
+    assert hit["count"] == 1 and hit["quality_tier"] == 2
+    # 방법 칸은 **그 결과에서 돈 계산**이다 — 같은 키를 내는 DMA 선형점탄성이 먼저 등록돼
+    # 있어, 전에는 인장으로 잰 E 에도 그 이름이 적혔다.
+    assert hit["method"] == "탄성계수 · method=linear_regression"
+
+    every = _e_search(client, db, admin_headers)
+    entered = every[("SEARCH_E_TYPED", "entered")]
+    assert entered["count"] == 3 and entered["quality_tier"] == 4
+    assert entered["value"] == pytest.approx(200)
+    assert entered["method"] == "탄성계수 · 처리에서 직접 넣은 값"
+    assert every[("SEARCH_E_TYPED", "measured")]["value"] == pytest.approx(190)
+    assert len(every) == 2
+
+    # 「믿을 만한 것만」 에도 안 남는다 — 전에는 표본 셋이라 등급 1 이었다.
+    assert set(_e_search(client, db, admin_headers, min_tier=2)) == {
+        ("SEARCH_E_TYPED", "measured")
+    }
+    assert set(_e_search(client, db, admin_headers, origins="entered")) == {
+        ("SEARCH_E_TYPED", "entered")
+    }
+
+
+def test_값_검색은_재료에_적은_E_를_넣은_결과를_선언_줄_하나로_낸다(
+    client: TestClient, db: Session, admin_headers: dict[str, str], workspace: Workspace
+) -> None:
+    _link_modulus_item(db)
+    material = _e_runs(db, workspace, name="SEARCH_E_DECL", made=[(DECLARED, 206e9)] * 3)
+    material.declared_properties = [
+        {
+            "item": "탄성계수",
+            "source": "standard",
+            "reference": "EN 1993-1-2 표 3.1",
+            "points": [{"value_si": 206e9, "temperature_k": 296.15}],
+        }
+    ]
+    db.commit()
+
+    (only,) = _e_search(client, db, admin_headers).values()
+    assert only["world"] == "internal" and only["quality_tier"] == 2
+    assert _e_search(client, db, admin_headers, origins="measured") == {}
+    # 선언을 안 보는 검색에서는 사본이 유일한 흔적이다 — 지우지 않고 입력으로 낸다.
+    (copy,) = _e_search(client, db, admin_headers, origins="entered").values()
+    assert (
+        copy["quality_tier"] == 4
+        and copy["method"] == "탄성계수 · 처리에서 재료에 적은 값을 넣음"
+    )

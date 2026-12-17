@@ -149,6 +149,7 @@ from app.shared import (
     holds,
     hyperelastic_sets,
     litdeck,
+    modulus_origin,
     pagination,
     permissions,
     result_staleness,
@@ -2996,29 +2997,6 @@ def _mean_scalar_of_results(
     return float(np.mean(found)), len(found)
 
 
-#: 처리 결과의 `youngs_modulus` 를 내는 단계. **그 단계의 방법이 「잰 값인가」 를 말한다.**
-ELASTIC_MODULUS = "tensile.elastic_modulus"
-#: 재료에 적은 탄성계수를 가리키는 참조(`curvedata.declared_scalars`).
-DECLARED_MODULUS = "@declared_youngs_modulus"
-
-
-def _modulus_origin(result: ProcessingResult) -> str:
-    """이 결과의 `youngs_modulus` 가 어디서 왔나 — `measured` · `declared` · `manual`.
-
-    방법이 「직접 입력」 이면 그 값은 사람이 넣은 숫자다. 단계는 저장한 그때의 것
-    (`steps_snapshot`)을 본다 — 참조(`@declared_youngs_modulus`)가 글자 그대로 남는 자리다.
-    """
-    for step in reversed(result.steps_snapshot or []):
-        if str(step.get("plugin")) != ELASTIC_MODULUS:
-            continue
-        options = step.get("options") or {}
-        if options.get("method") != "manual":
-            return "measured"
-        given = str(options.get("manual_modulus") or "").strip()
-        return "declared" if given == DECLARED_MODULUS else "manual"
-    return "measured"
-
-
 @dataclass(frozen=True)
 class _ModulusSource:
     """카드 탄성계수 칸의 출처 — 값은 결과들의 평균 그대로, 무엇의 평균인지만 가린다."""
@@ -3038,12 +3016,12 @@ def _modulus_source(
     2026-11-28(C-000011 다시 처리, CompCore 요청): 18점 곡선이라 탄성계수를 「직접 입력」 의
     `@declared_youngs_modulus`(재료에 적은 210.6 GPa)로 돌렸는데, 카드는 결과의 E 를 언제나
     `measured`(묶음 카드는 `statistics`)로 적었다 — 적은 값을 잰 값이라고 말한다. `measured` 는
-    잰 값일 때 쓸 이름이다(경로마다 다르다).
+    잰 값일 때 쓸 이름이다(경로마다 다르다). 판정은 물성 지도와 같은 `modulus_origin.of`.
     """
-    origins = Counter(
-        _modulus_origin(result)
+    origins: Counter[str] = Counter(
+        modulus_origin.of(result)
         for result in results
-        if any(str(one.get("key")) == "youngs_modulus" for one in result.scalars or [])
+        if any(str(one.get("key")) == modulus_origin.SCALAR for one in result.scalars or [])
     )
     if set(origins) <= {"measured"}:
         return _ModulusSource(measured, {}, "")
@@ -3057,7 +3035,8 @@ def _modulus_source(
                 {"youngs_modulus_reference": str(row["reference"])}
                 if row and row.get("reference")
                 else {},
-                f"탄성계수: 처리에서 재료에 적은 값(`{DECLARED_MODULUS}`)을 넣었습니다 — "
+                f"탄성계수: 처리에서 재료에 적은 값(`{modulus_origin.DECLARED_MODULUS}`)을 "
+                "넣었습니다 — "
                 f"잰 값이 아닙니다. {stated.detail}",
             )
         # 처리한 뒤 재료에서 그 값을 지웠다 — 어느 문서인지 더는 모르니 「직접 넣은 값」 이다.

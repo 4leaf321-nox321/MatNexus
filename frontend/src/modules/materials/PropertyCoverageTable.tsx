@@ -35,6 +35,8 @@ const ORIGIN_LABEL: Record<string, string> = {
   measured: '시험',
   internal: '선언',
   catalog: '문헌',
+  // 처리에서 사람이 넣은 탄성계수(「직접 입력」 의 숫자) — 잰 값이 아니다.
+  entered: '입력',
 }
 
 const SERIES_KIND_LABEL: Record<string, string> = {
@@ -276,7 +278,7 @@ export function PropertyCoverageTable({ materialId }: { materialId: string }) {
       <p className="text-muted-foreground text-xs">
         시험으로 잰 값 · 적어 둔 값 · 이어진 문헌값을 물성마다 한 줄씩. 문헌의 곡선 · 산점은 한 벌이
         한 줄이고 「점 펼치기」 로 점을 봅니다. 등급은 1 이 가장 좋습니다(실측·표본 3 이상) — 문헌과
-        같은 척도입니다.
+        같은 척도입니다. 처리에서 직접 넣은 탄성계수는 시험이 아니라 「입력」(등급 4)으로 섭니다.
       </p>
       <ErrorNotice error={coverage.error} />
       {data && data.properties.length === 0 && (

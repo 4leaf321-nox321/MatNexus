@@ -65,6 +65,7 @@ from app.modules.vocabulary.models import VocabularyTerm
 from app.shared import (
     declared_approval,
     declared_conditions,
+    modulus_origin,
     representative,
     standard_conditions,
     tiers,
@@ -158,7 +159,8 @@ class Hit:
     """값 하나와 그것을 든 재료."""
 
     world: str
-    """`catalog`(문헌) · `internal`(사내 선언) · `measured`(시험으로 잰 값)."""
+    """`catalog`(문헌) · `internal`(사내 선언) · `measured`(시험으로 잰 값) ·
+    `entered`(처리에서 사람이 넣은 값 — 탄성계수 「직접 입력」, 등급 4)."""
     material_id: uuid.UUID
     material_name: str
     value_si: float
@@ -181,6 +183,19 @@ class Hit:
     """묶인 값의 범위(물어본 단위). 문헌 벌의 점을 한 줄로 묶었을 때만(ADR 0072)."""
     series_label: str | None = None
     """문헌 벌(곡선 · 산점)의 점을 묶은 줄이면 그 벌의 이름."""
+    copies_declared: bool = False
+    """처리가 **재료에 적은 값**(`@declared_youngs_modulus`)을 넣어 낸 줄 — 그 재료의 선언 줄이
+    같은 값을 제 등급으로 이미 세우면 빠진다(`without_declared_copies`)."""
+
+
+#: 처리 결과에서 나오는 두 세계. `measured_hits` 가 둘 다 낸다.
+RESULT_WORLDS = frozenset({"measured", "entered"})
+
+#: 사람이 넣은 탄성계수가 어디서 왔나 — 방법 칸에 적는다(물성 지도와 같은 말).
+_ENTERED_METHOD = {
+    "manual": "처리에서 직접 넣은 값",
+    "declared": "처리에서 재료에 적은 값을 넣음",
+}
 
 
 def bounds(
@@ -498,6 +513,7 @@ def measured_hits(
     condition: ConditionFilter | None = None,
     min_tier: int | None = None,
     center: float | None = None,
+    worlds: frozenset[str] = RESULT_WORLDS,
 ) -> list[Hit]:
     """**시험으로 잰 값**에서 찾는다 — 채택된 처리 결과의 스칼라.
 
@@ -505,8 +521,13 @@ def measured_hits(
     이 물성인지는 계산이 선언한다(`Produced.property_key`) — 여기는 그 이름들만
     받는다. **채택된 결과만** 본다: 돌려만 보고 안 정한 시도까지 세면 한 시험이
     값을 여럿 든다.
+
+    **결과에 있다고 다 잰 값은 아니다**(2026-12-17). 탄성계수 단계를 「직접 입력」 으로 돌린
+    결과의 E 는 사람이 친 숫자라 `entered`(등급 4)로 따로 선다 — 전에는 `measured` 로 나가
+    표본 셋이면 등급 1 로 「사내 실측만」 에 걸렸다. 판정은 카드 · 물성 지도와 같은
+    `modulus_origin` 이다. `worlds` 로 둘 중 무엇을 낼지 고른다.
     """
-    if not scalar_keys:
+    if not scalar_keys or not worlds & RESULT_WORLDS:
         return []
     element = func.jsonb_array_elements(ProcessingResult.scalars).table_valued("value")
     scalar_key = cast(element.c.value, JSONB)["key"].astext
@@ -519,6 +540,7 @@ def measured_hits(
             scalar_key,
             scalar_value,
             ProcessingResult.stages,
+            ProcessingResult.steps_snapshot,
         )
         .select_from(ProcessingResult)
         .join(TestRun, TestRun.adopted_result_id == ProcessingResult.id)
@@ -562,15 +584,27 @@ def measured_hits(
     # **재료·방법별로 묶는다.** 시편 3장이면 값이 셋인데 그것을 3줄로 내면 사람은
     # 「같은 재료가 왜 셋이지」 가 되고, 방법을 안 가르고 묶으면 0.2% 와 0.5%
     # 오프셋이 한 평균에 섞인다.
-    bucket: dict[tuple[uuid.UUID, str, str], list[tuple[float, str]]] = {}
+    # 사람이 넣은 값은 세계 · 출처까지 갈라 묶는다 — 잰 값과 한 평균에 섞이지 않게.
+    bucket: dict[tuple[uuid.UUID, str, str, str], list[tuple[float, str]]] = {}
     names: dict[uuid.UUID, str] = {}
-    for material_id, name, run_name, key, value, stages in db.execute(query).all():
+    for material_id, name, run_name, key, value, stages, steps in db.execute(query).all():
         names[material_id] = name
-        method = _method_of(key, stages)
-        bucket.setdefault((material_id, key, method), []).append((float(value), run_name))
+        origin: str = (
+            modulus_origin.of_steps(steps) if key == modulus_origin.SCALAR else "measured"
+        )
+        if origin == "measured":
+            method = _method_of(key, stages)
+        else:
+            method = f"{_maker_label(key, steps)} · {_ENTERED_METHOD[origin]}"
+        if ("measured" if origin == "measured" else "entered") not in worlds:
+            continue
+        bucket.setdefault((material_id, key, origin, method), []).append(
+            (float(value), run_name)
+        )
 
     made: list[Hit] = []
-    for (material_id, key, method), values in bucket.items():
+    for (material_id, key, origin, method), values in bucket.items():
+        world = "measured" if origin == "measured" else "entered"
         numbers = [one for one, _ in values]
         mean = sum(numbers) / len(numbers)
         spread = (
@@ -579,12 +613,14 @@ def measured_hits(
             else None
         )
         runs = ", ".join(run for _, run in values[:3]) + (" …" if len(values) > 3 else "")
-        tier = tiers.measured_tier(len(values))
+        tier = (
+            tiers.measured_tier(len(values)) if world == "measured" else tiers.entered_tier()
+        )
         if min_tier is not None and tier > min_tier:
             continue
         made.append(
             Hit(
-                world="measured",
+                world=world,
                 material_id=material_id,
                 material_name=names[material_id],
                 value_si=mean,
@@ -595,10 +631,23 @@ def measured_hits(
                 count=len(values),
                 spread_si=spread,
                 method=method,
+                copies_declared=origin == "declared",
             )
         )
     made.sort(key=rank(center))
     return made[:limit]
+
+
+def without_declared_copies(hits: list[Hit]) -> list[Hit]:
+    """선언 줄이 선 재료에서 **재료에 적은 값을 처리에 넣은 줄**을 뺀다 — 같은 값이 두 번 선다.
+
+    선언 줄은 출처대로 등급을 받고(문헌에서 옮김 3 · 데이터시트 1 …), 처리를 거친 사본은 등급 4
+    라 둘이 함께 서면 「같은 재료에 값이 둘」 로 읽힌다. 선언이 지워졌거나 이 검색이 선언을 안
+    봤으면(`origins` · 매핑 없음) 사본이 유일한 흔적이라 남긴다. 물성 지도와 같은 규칙이다
+    (`coverage.collect`).
+    """
+    declared = {one.material_id for one in hits if one.world == "internal"}
+    return [one for one in hits if not (one.copies_declared and one.material_id in declared)]
 
 
 def latest_groups() -> Select[tuple[uuid.UUID]]:
@@ -694,21 +743,36 @@ def group_hits(
     return made[:limit]
 
 
+def _maker_of(scalar_key: str, stages: list[dict[str, Any]] | None) -> registry.Plugin | None:
+    """이 스칼라를 낸 계산(처리 · 묶음) — **그 결과에서 실제로 돈 것**. 없으면 `None`.
+
+    같은 키를 내는 계산이 여럿이다 — `youngs_modulus` 는 인장 탄성계수와 DMA 선형점탄성
+    탄성률이 함께 낸다. 전에는 등록 순서의 첫째를 골라, 인장으로 잰 E 의 방법 칸에도
+    「선형점탄성 탄성률(변형률 스윕)」 이 적혔다(2026-12-17 실측: DP600 200.5 GPa).
+    """
+    makers = [
+        one
+        for one in registry.list_plugins()
+        if one.kind in ("processing", "grouping")
+        and any(made.key == scalar_key for made in one.makes_values)
+    ]
+    ran = {str(stage.get("plugin")) for stage in stages or []}
+    return next((one for one in makers if one.id in ran), makers[0] if makers else None)
+
+
+def _maker_label(scalar_key: str, stages: list[dict[str, Any]] | None) -> str:
+    """그 계산의 이름(「탄성계수」). 모르면 키 그대로."""
+    plugin = _maker_of(scalar_key, stages)
+    return plugin.label if plugin is not None else scalar_key
+
+
 def _method_of(scalar_key: str, stages: list[dict[str, Any]] | None) -> str:
     """이 값을 낸 단계와 그 인자 — 「항복강도 · offset_strain=0.002」.
 
     인자는 그 단계가 **선언한 것 중 숫자·선택 칸만**(열 이름·참조는 뺀다). 기본값과
     같아도 적는다 — 「오프셋 0.2%」 는 기본값이어도 값의 뜻이다.
     """
-    plugin = next(
-        (
-            one
-            for one in registry.list_plugins()
-            if one.kind in ("processing", "grouping")
-            and any(made.key == scalar_key for made in one.makes_values)
-        ),
-        None,
-    )
+    plugin = _maker_of(scalar_key, stages)
     if plugin is None:
         return scalar_key
     options: dict[str, Any] = {}

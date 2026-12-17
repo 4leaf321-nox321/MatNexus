@@ -2723,7 +2723,10 @@ def search_by_property(
     ),
     origins: str | None = Query(
         default=None,
-        description="`catalog` · `internal` · `measured` 를 쉼표로 — 이 세계만. 비우면 전부",
+        description=(
+            "`catalog` · `internal` · `measured` · `entered` 를 쉼표로 — 이 세계만. "
+            "비우면 전부"
+        ),
     ),
     user: User = Depends(current_user),
     db: Session = Depends(get_db),
@@ -2738,7 +2741,8 @@ def search_by_property(
     「그 조건에서 잰 것」 만 답이다.
 
     `min_tier` 는 문헌·사내를 같은 1~4 척도로 거른다(`shared/tiers`). `origins` 는
-    세계를 고른다 — 「사내 실측만」 은 `measured`.
+    세계를 고른다 — 「사내 실측만」 은 `measured`. 처리에서 사람이 넣은 탄성계수(「직접
+    입력」)는 잰 값이 아니라 `entered`(등급 4)다 — 2026-12-17 까지는 `measured` 로 걸렸다.
 
     ## 단위가 필수인 이유
 
@@ -2838,12 +2842,12 @@ def search_by_property(
     wanted_worlds: set[str] | None = None
     if origins:
         wanted_worlds = {one.strip() for one in origins.split(",") if one.strip()}
-        unknown = wanted_worlds - {"catalog", "internal", "measured"}
+        unknown = wanted_worlds - {"catalog", "internal", *property_search.RESULT_WORLDS}
         if unknown:
             raise AppError(
                 "MNX-CATALOG-0051",
                 f"모르는 세계입니다: {', '.join(sorted(unknown))} — "
-                "catalog · internal · measured",
+                "catalog · internal · measured · entered",
                 status=422,
             )
 
@@ -2889,7 +2893,13 @@ def search_by_property(
         notes.append("사내 재료는 안 봤습니다 — 모델 파라미터는 아직 채택 경로가 없습니다.")
     elif scope in ("all", "internal"):
         # **시험으로 잰 값이 먼저다.** 셋 중 제일 믿을 만한 값인데 전에는 이것만 빠졌다.
-        if chosen.measured and (wanted_worlds is None or "measured" in wanted_worlds):
+        # 처리 결과에는 사람이 넣은 값(`entered`)도 있어 둘을 한 번에 읽는다.
+        from_results = (
+            property_search.RESULT_WORLDS
+            if wanted_worlds is None
+            else property_search.RESULT_WORLDS & wanted_worlds
+        )
+        if chosen.measured and from_results:
             part = property_search.measured_hits(
                 db,
                 scalar_keys=chosen.measured,
@@ -2902,9 +2912,11 @@ def search_by_property(
                 condition=cond,
                 min_tier=min_tier,
                 center=center,
+                worlds=from_results,
             )
             hits += part
             parts.append(len(part))
+        if chosen.measured and "measured" in from_results:
             # **묶음 결과도 잰 값이다**(Cowper-Symonds · Basquin · Prony …, 2026-10-08). 시험
             # 조건으로 거르면 안 본다 — 묶음에는 시험 한 건의 조건이 없다.
             part = property_search.group_hits(
@@ -2956,6 +2968,8 @@ def search_by_property(
                 "이어져 있지 않습니다(물성 매핑에서 이을 수 있습니다)."
             )
 
+    # 재료에 적은 E 를 처리에 넣은 줄은 그 재료의 선언 줄이 섰으면 뺀다 — 같은 값이 두 번 선다.
+    hits = property_search.without_declared_copies(hits)
     hits.sort(key=property_search.rank(center))
     return PropertySearchOut(
         query=q,

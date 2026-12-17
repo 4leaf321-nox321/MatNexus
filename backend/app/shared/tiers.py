@@ -135,3 +135,8 @@ def catalog_tier_in(where: str) -> int | None:
 def computed_tier() -> int:
     """계산식·합성 곡선으로 만든 값."""
     return 4
+
+
+def entered_tier() -> int:
+    """처리에서 사람이 넣은 값(탄성계수 「직접 입력」 의 숫자) — 잰 값이 아니라 가정이다."""
+    return 4

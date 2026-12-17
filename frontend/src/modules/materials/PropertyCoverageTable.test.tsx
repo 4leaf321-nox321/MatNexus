@@ -121,3 +121,38 @@ describe('물성 지도의 문헌 한 벌', () => {
     expect(coverageSeries).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('처리에서 넣은 탄성계수', () => {
+  it('시험이 아니라 「입력」 으로 선다(2026-12-17)', async () => {
+    propertyCoverage.mockImplementation(() =>
+      later({
+        material_id: 'm1',
+        counts: {},
+        unmapped: {},
+        properties: [
+          {
+            key: 'mechanical.youngs_modulus',
+            name: '탄성계수',
+            si_unit: 'Pa',
+            entries: [
+              entry({
+                origin: 'entered',
+                tier: 4,
+                value_si: 2.05e11,
+                count: 3,
+                method: 'youngs_modulus · 처리에서 직접 넣은 값',
+                ref_kind: 'test_run',
+                ref_label: 'SECC_MD_01__TEN_01',
+              }),
+            ],
+          },
+        ],
+      })
+    )
+    render(<PropertyCoverageTable materialId="m1" />)
+    const row = (await screen.findByText('SECC_MD_01__TEN_01')).closest('tr')!
+    expect(within(row).getByText('입력')).toBeInTheDocument()
+    expect(within(row).queryByText('시험')).not.toBeInTheDocument()
+    expect(within(row).getByText('등급 4')).toBeInTheDocument()
+  })
+})

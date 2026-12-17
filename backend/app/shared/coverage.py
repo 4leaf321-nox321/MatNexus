@@ -12,6 +12,14 @@
     internal   선언 물성의 점 (재료 층 + 시료 층)
     catalog    이어진 문헌 재료(`catalog_links`)의 값 — 곡선 · 산점 한 벌은 한 줄
                (점 수 · 범위), 점은 `series_points` 로 펼친다
+    entered    채택된 처리 결과의 값이지만 **잰 것이 아닌 것** — 탄성계수를 「직접 입력」 의
+               숫자로 넣은 결과(`modulus_origin`). 등급 4(가정)
+
+**처리에서 넣은 탄성계수는 시험 줄이 아니다**(2026-12-17). 전에는 채택 결과의 스칼라를 모두
+`measured` 로 세어, 18점 곡선이라 재료에 적은 E 를 넣은 결과가 셋이면 그 선언값이 「시험 ·
+등급 1」 로 섰다 — 승인으로도 못 오르는 실측 자리다. 재료에 적은 값을 넣었으면 그 값은 이미
+선언 줄로 제 등급을 달고 있으니 세우지 않고(그 선언을 지웠으면 숫자를 넣은 것과 같다 — 카드와
+같은 규칙), 숫자를 넣었으면 `entered` 로 세운다.
 
 물성 이름은 문헌 정의 키(`catalog_definitions.key`)를 공용어로 쓴다 — 시험 스칼라는
 `Produced.property_key`, 선언 항목은 `property_links` 로 그 키에 이어진다. 이어지지
@@ -56,6 +64,7 @@ from app.shared import (
     declared_approval,
     declared_catalog,
     declared_conditions,
+    modulus_origin,
     standard_conditions,
     tiers,
 )
@@ -65,7 +74,7 @@ from matcore import registry, units
 @dataclass(frozen=True)
 class Entry:
     origin: str
-    """`measured` · `internal` · `catalog`."""
+    """`measured` · `internal` · `catalog` · `entered`(처리에서 사람이 넣은 값)."""
     tier: int
     value_si: float
     count: int
@@ -126,7 +135,8 @@ class Counts:
     실린다(그 판단은 사람만 한다)."""
     measured: int
     """`origin == "measured"` 인 줄 수. **여기가 0 이면 잰 값은 없다** — 채택된 처리 결과 ·
-    묶음 결과 · 온도별 탄성률 표가 모두 여기로 센다(채택이 0 이어도 표는 설 수 있다)."""
+    묶음 결과 · 온도별 탄성률 표가 모두 여기로 센다(채택이 0 이어도 표는 설 수 있다).
+    처리에서 사람이 넣은 탄성계수(`entered`)는 세지 않는다 — 잰 값이 아니다."""
     internal: int
     """선언 물성에서 온 줄 수."""
     catalog: int
@@ -231,9 +241,13 @@ def _catalog_condition(conditions: dict[str, Any] | None) -> dict[str, float]:
 
 def measured_entries(
     db: Session, material_id: uuid.UUID
-) -> tuple[dict[str, list[Entry]], list[str]]:
+) -> tuple[dict[str, list[Entry]], list[str], dict[str, list[Entry]]]:
     """시험으로 잰 값을 물성별로 — 채택된 처리 결과 · **묶음 결과** · **온도별 탄성률 표**.
-    이어지지 않은 스칼라 키는 따로 돌려준다."""
+    이어지지 않은 스칼라 키는 따로 돌려준다.
+
+    처리에서 사람이 넣은 탄성계수는 잰 값과 섞지 않는다(`modulus_origin`) — 숫자를 넣었으면
+    `entered` 줄로 함께, 재료에 적은 값을 넣었으면 셋째 몫으로 따로(그 선언 줄이 없을 때만
+    `collect` 가 세운다)."""
     scalar_map = _scalar_property_map()
     grouped = group_entries(db, material_id)
     for table_key, entries in modulus_table_entries(db, material_id).items():
@@ -246,7 +260,7 @@ def measured_entries(
         .where(Sample.material_id == material_id, TestRun.deleted_at.is_(None))
     ).all()
     if not rows:
-        return grouped, []
+        return grouped, [], {}
     type_ids = {run.test_type_id for run, _ in rows}
     fields = db.execute(
         select(
@@ -261,9 +275,9 @@ def measured_entries(
     for type_id, key, canonical in fields:
         canonical_of[type_id][key] = canonical
 
-    bucket: dict[
-        tuple[str, str, tuple[tuple[str, float], ...]], list[tuple[float, TestRun]]
-    ] = defaultdict(list)
+    bucket: _Bucket = defaultdict(list)
+    entered: _Bucket = defaultdict(list)
+    from_declared: _Bucket = defaultdict(list)
     unmapped: set[str] = set()
     for run, result in rows:
         found: dict[str, float] = {}
@@ -280,22 +294,32 @@ def measured_entries(
             if property_key is None:
                 unmapped.add(key)
                 continue
-            method = f"{key}"
-            bucket[(property_key, method, _round_conditions(found))].append(
-                (float(value), run)
-            )
+            into, method = bucket, f"{key}"
+            if key == modulus_origin.SCALAR:
+                origin = modulus_origin.of(result)
+                if origin == "manual":
+                    into, method = entered, f"{key} · 처리에서 직접 넣은 값"
+                elif origin == "declared":
+                    into = from_declared
+                    method = f"{key} · 처리에서 재료에 적은 값을 넣음(그 선언은 지금 없음)"
+            into[(property_key, method, _round_conditions(found))].append((float(value), run))
 
     made = _bucket_entries(bucket)
+    for property_key, entries in _bucket_entries(entered, origin="entered").items():
+        made[property_key].extend(entries)
     for property_key, entries in grouped.items():
         made[property_key].extend(entries)
-    return made, sorted(unmapped)
+    return made, sorted(unmapped), _bucket_entries(from_declared, origin="entered")
 
 
 _Bucket = dict[tuple[str, str, tuple[tuple[str, float], ...]], list[tuple[float, TestRun]]]
 
 
-def _bucket_entries(bucket: _Bucket) -> dict[str, list[Entry]]:
-    """(물성 · 방법 · 조건) 묶음마다 한 줄 — 평균 · 표본 수 · 표준편차."""
+def _bucket_entries(bucket: _Bucket, *, origin: str = "measured") -> dict[str, list[Entry]]:
+    """(물성 · 방법 · 조건) 묶음마다 한 줄 — 평균 · 표본 수 · 표준편차.
+
+    `entered`(처리에서 사람이 넣은 값)는 표본이 몇이든 등급 4 — 같은 숫자를 여러 번 넣었다고
+    실측이 되지 않는다."""
     made: dict[str, list[Entry]] = defaultdict(list)
     for (property_key, method, cond_key), values in bucket.items():
         numbers = [one for one, _ in values]
@@ -312,8 +336,12 @@ def _bucket_entries(bucket: _Bucket) -> dict[str, list[Entry]]:
         said = f"{curve_origins.LABEL} {odd}건" if odd else None
         made[property_key].append(
             Entry(
-                origin="measured",
-                tier=tiers.measured_tier(len(numbers)),
+                origin=origin,
+                tier=(
+                    tiers.measured_tier(len(numbers))
+                    if origin == "measured"
+                    else tiers.entered_tier()
+                ),
                 value_si=mean,
                 count=len(numbers),
                 spread_si=spread,
@@ -647,7 +675,7 @@ def collect(db: Session, material_id: uuid.UUID) -> Coverage:
     unmapped: dict[str, list[str]] = {}
 
     # ── 시험으로 잰 값
-    measured, unmapped_scalars = measured_entries(db, material_id)
+    measured, unmapped_scalars, from_declared = measured_entries(db, material_id)
     for key, entries in measured.items():
         by_property[key].extend(entries)
     if unmapped_scalars:
@@ -718,6 +746,12 @@ def collect(db: Session, material_id: uuid.UUID) -> Coverage:
                 )
     if unmapped_items:
         unmapped["items"] = sorted(unmapped_items)
+
+    # ── 처리에서 재료에 적은 탄성계수를 넣은 결과 — 그 선언 줄이 같은 값을 제 등급으로 든다.
+    # 선언을 지웠으면 넣은 숫자만 남는다(카드의 `_modulus_source` 와 같은 규칙).
+    for key, entries in from_declared.items():
+        if not any(one.origin == "internal" for one in by_property.get(key, [])):
+            by_property[key].extend(entries)
 
     # ── 이어진 문헌 재료의 값 — 곡선 · 산점 한 벌은 한 줄로
     catalog_rows = db.execute(
