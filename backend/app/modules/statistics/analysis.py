@@ -17,6 +17,12 @@
 사람의 결정이고(ADR 0007), 그것을 안 거친 값은 아직 물성이 아니다. 안 채택된 것은
 세지 않되 **몇 건이 빠졌는지 함께 돌려준다** — 조용히 빼면 n 이 왜 이 수인지 모른다.
 
+**처리에서 사람이 넣은 탄성계수는 잰 값이 아니다**(2026-12-18). 탄성계수 단계를 「직접 입력」
+으로 돌리면 결과의 `youngs_modulus` 는 사람이 친 숫자이거나 재료에 적은 값이다
+(`modulus_origin`). 카드 · 물성 지도 · 값 검색은 그 판정으로 갈라 왔는데 여기만 잰 값으로 세어,
+사양 대비가 선언값 210.58 GPa 를 「잰」 210.58 GPa 와 견준 0% 줄을 세웠다. 그런 값은 빼고 그
+수(`entered`)를 함께 돌려준다.
+
 커버리지만 스칼라를 안 본다. 「쟀는가」 는 시험이 있는가지 값이 나왔는가가 아니다.
 카드 항목은 스칼라가 아니라 **물성 카드**를 본다 — 점탄성·경화식·소성 표는 스칼라가
 아니라서 앞의 화면들에는 안 나온다.
@@ -42,7 +48,7 @@ from app.modules.materials.models import Material, Sample, Specimen
 from app.modules.processing.models import ProcessingResult
 from app.modules.statistics.services import TEMPERATURE_TOLERANCE_K, run_temperature
 from app.modules.tests.models import Curve, TestRun, TestType
-from app.shared import declared_slots, holds, permissions
+from app.shared import declared_slots, holds, modulus_origin, permissions
 from app.shared import divisions as divisions_order
 from app.shared.coverage import item_links
 from app.shared.errors import NotFound
@@ -81,6 +87,9 @@ class Collected:
     """앞 시험과 같은 지문의 곡선을 채택한 시험 수(VOC 54). `unique` 면 이만큼 빠진 뒤다."""
     held: int = 0
     """물성 사용 보류 중이라 뺀 채택 시험 수(VOC 60)."""
+    entered: int = 0
+    """처리에서 **사람이 넣은** 탄성계수라 뺀 값 수 — 직접 입력 · 재료에 적은 값
+    (`modulus_origin`). 잰 값이 아니다."""
 
 
 def _runs(db: Session, user: User) -> Select[Any]:
@@ -132,6 +141,7 @@ def collect(
     out: list[Observation] = []
     skipped = 0
     held = 0
+    entered = 0
     # **같은 지문은 하나로**(VOC 54) — 먼저 등록한 시험 하나만 센다. 지문 비교는 재료 · 시험
     # 종류를 가리지 않는다: 값이 같은 곡선이면 같은 측정이다.
     prints = _fingerprints(db, [(run, results.get(run.adopted_result_id)) for run, *_ in rows])
@@ -155,12 +165,18 @@ def collect(
             held += 1
             continue
         temperature_k = run_temperature(run)
+        # 사람이 넣은 탄성계수는 잰 값이 아니다 — 카드 · 물성 지도 · 값 검색과 같은
+        # 판정(머리말).
+        modulus_entered = modulus_origin.of(result) != "measured"
         for scalar in result.scalars:
             key = str(scalar.get("key", ""))
             value = scalar.get("value")
             if not key or not isinstance(value, int | float):
                 continue
             if wanted is not None and key not in wanted:
+                continue
+            if modulus_entered and key == modulus_origin.SCALAR:
+                entered += 1
                 continue
             out.append(
                 Observation(
@@ -181,7 +197,7 @@ def collect(
                     temperature_k=temperature_k,
                 )
             )
-    return Collected(out, skipped, len(doubled), held)
+    return Collected(out, skipped, len(doubled), held, entered)
 
 
 def _fingerprints(

@@ -375,6 +375,17 @@ class TestRun(Base):
     결과 행을 건드리지 않고(불변이다) 이 시각보다 먼저 만들어진 결과를 「원본이
     바뀐 뒤의 것이 아니다」 로 표시한다. 자동으로 다시 돌리지 않는다 — 저장된
     레시피를 함부로 돌리지 않는 것과 같은 규율이다(VOC 2026-09-13)."""
+    curves_changed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    """**다시 읽어 곡선 값이 마지막으로 바뀐 때**(2026-12-18). 안 바뀌었으면 `None`.
+
+    원본은 그대로인데 형식(프로파일)을 고쳐 다시 읽으면 곡선이 바뀐다 — 단위를 고치면 값이
+    통째로 몇 배가 된다. 그 전에 채택한 결과는 옛 곡선의 것인데 낡음 판정은 원본 교체만 봐서,
+    통계 · 카드가 옛 값을 그대로 썼다(개발 DB: 채택 뒤 곡선이 다시 쓰인 시험 24건, 표시 0건).
+    다시 읽을 때 옛 곡선과 **값이** 다를 때만 찍는다(`services._store_curves`) — 같은 것을 다시
+    읽은 것은 결과를 바꾸지 않는다. 이 칸 전의 다시 읽기는 옛 곡선 파일이 같은 이름으로 덮여
+    판정할 수 없어 비어 있다."""
     source_history: Mapped[list[dict[str, Any]]] = mapped_column(
         JSONB, default=list, server_default="[]"
     )

@@ -299,6 +299,9 @@ class CompareOut(BaseModel):
     duplicate_count: int = 0
     """앞 시험과 **같은 지문**의 곡선을 채택한 시험 수(VOC 54). `unique` 로 불렀으면 빠진
     뒤다."""
+    entered_count: int = 0
+    """처리에서 **사람이 넣은** 탄성계수라 뺀 값 수(직접 입력 · 재료에 적은 값) — 잰 값이
+    아니다(2026-12-18)."""
 
 
 class DistributionGroupOut(BaseModel):
@@ -318,6 +321,9 @@ class AnalysisDistributionOut(BaseModel):
     duplicate_count: int = 0
     """앞 시험과 **같은 지문**의 곡선을 채택한 시험 수(VOC 54). `unique` 로 불렀으면 빠진
     뒤다."""
+    entered_count: int = 0
+    """처리에서 **사람이 넣은** 탄성계수라 뺀 값 수(직접 입력 · 재료에 적은 값) — 잰 값이
+    아니다(2026-12-18)."""
 
 
 class MaterialChoiceOut(BaseModel):
@@ -378,6 +384,9 @@ class AnalysisSpecGapOut(BaseModel):
     unmatched_items: list[str]
     """선언은 있는데 잰 값이 없어 못 견준 항목. **숨기면 「없다」 로 읽힌다.** 잰 값이 다른
     온도에만 있는 것은 여기가 아니라 `rows` 에 「견줄 잰 값 없음」 줄로 선다."""
+    entered_count: int = 0
+    """처리에서 **사람이 넣은** 탄성계수라 뺀 값 수(직접 입력 · 재료에 적은 값) — 잰 값이
+    아니다(2026-12-18)."""
 
 
 class TrendPointOut(BaseModel):
@@ -406,6 +415,9 @@ class AnalysisTrendOut(BaseModel):
     duplicate_count: int = 0
     """앞 시험과 **같은 지문**의 곡선을 채택한 시험 수(VOC 54). `unique` 로 불렀으면 빠진
     뒤다."""
+    entered_count: int = 0
+    """처리에서 **사람이 넣은** 탄성계수라 뺀 값 수(직접 입력 · 재료에 적은 값) — 잰 값이
+    아니다(2026-12-18)."""
 
 
 class CoverageCellOut(BaseModel):

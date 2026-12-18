@@ -611,6 +611,7 @@ def analysis_compare(
         scalars=_scalars(collected),
         skipped_unadopted=collected.skipped_unadopted,
         duplicate_count=collected.duplicates,
+        entered_count=collected.entered,
     )
 
 
@@ -670,6 +671,7 @@ def analysis_distribution(
         scalars=_scalars(collected),
         skipped_unadopted=collected.skipped_unadopted,
         duplicate_count=collected.duplicates,
+        entered_count=collected.entered,
     )
 
 
@@ -758,6 +760,7 @@ def analysis_spec_gap(
             ),
         ),
         unmatched_items=sorted(unmatched),
+        entered_count=collected.entered,
     )
 
 
@@ -816,6 +819,7 @@ def analysis_trend(
         scalars=_scalars(collected),
         skipped_unadopted=collected.skipped_unadopted,
         duplicate_count=collected.duplicates,
+        entered_count=collected.entered,
     )
 
 

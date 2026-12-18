@@ -7,17 +7,21 @@
 
 from __future__ import annotations
 
+import dataclasses
 import uuid
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.modules.tests import services as test_services
 from app.modules.tests.definitions import ensure_builtin_test_types
-from app.modules.tests.models import TestRun
+from app.modules.tests.models import Curve, TestRun
+from matcore.parsers import Channel
 
 TRA = Path(__file__).resolve().parents[1] / "fixtures" / "Example.tra"
 
@@ -265,3 +269,155 @@ class TestReplaceSource:
         by_id = {one["id"]: one for one in listed}
         assert by_id[fresh.json()["id"]]["stale"] is False
         assert by_id[result.json()["id"]]["stale"] is True
+
+    def test_다시_읽어_곡선_값이_바뀌면_옛_결과는_낡았다고_말한다(
+        self,
+        client: TestClient,
+        db: Session,
+        admin_headers: dict[str, str],
+        run: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """**형식을 고쳐 다시 읽으면 원본은 그대로인데 곡선이 바뀐다**(2026-12-18).
+
+        전에는 낡음 판정이 원본 교체만 봐서, 단위를 고친 형식으로 다시 읽어 힘이 통째로
+        1000배가 돼도 그 전에 채택한 결과가 「낡음」 없이 통계 · 카드로 갔다. 같은 것을 다시
+        읽은 것은 결과를 안 바꾸므로 낡지 않았다고 해야 한다 — 다시 읽기마다 낡았다고 하면
+        경고가 소음이 된다.
+        """
+        run_id = uuid.UUID(run["id"])
+        assert test_services.parse_run(db, run_id) == "parsed"
+        result = client.post(
+            "/api/processing/results",
+            json={"test_run_id": run["id"], "steps": STEPS},
+            headers=admin_headers,
+        )
+        assert result.status_code == 201, result.text
+        adopted = client.post(
+            f"/api/processing/results/{result.json()['id']}/adopt", headers=admin_headers
+        )
+        assert adopted.status_code == 200 and adopted.json()["stale"] is False
+
+        def listed() -> dict[str, Any]:
+            got = client.get(
+                "/api/processing/results",
+                params={"test_run_id": run["id"]},
+                headers=admin_headers,
+            ).json()
+            return {one["id"]: one for one in got}
+
+        def reparse() -> None:
+            again = client.post(f"/api/test-runs/{run['id']}/reparse", headers=admin_headers)
+            assert again.status_code == 202, again.text
+            assert test_services.parse_run(db, run_id) == "parsed"
+
+        # 같은 것을 다시 읽었다 — 곡선이 안 바뀌었다.
+        reparse()
+        assert listed()[result.json()["id"]]["stale"] is False
+        stored = db.get(TestRun, run_id)
+        assert stored is not None
+        db.refresh(stored)
+        assert stored.curves_changed_at is None
+
+        # 형식을 고쳐 다시 읽은 셈 — 읽는 함수를 감싸 힘 채널만 바꾼다.
+        original = test_services._pick_reader
+
+        def reading(change: Callable[[Channel], Channel]) -> Callable[..., Any]:
+            def fixed(*args: Any) -> Any:
+                picked = original(*args)
+                assert picked is not None
+                how, source, notes = picked
+
+                def read(raw: bytes) -> Any:
+                    parsed = source(raw)
+                    curves = tuple(
+                        dataclasses.replace(
+                            curve,
+                            channels=tuple(
+                                change(one) if one.key == "force" else one
+                                for one in curve.channels
+                            ),
+                        )
+                        for curve in parsed.all_curves
+                    )
+                    return dataclasses.replace(parsed, curves=curves)
+
+                return how, read, notes
+
+            return fixed
+
+        def shas() -> set[str | None]:
+            return set(db.scalars(select(Curve.sha256).where(Curve.test_run_id == run_id)))
+
+        # 이름표만 고쳐 다시 읽었다 — 파일 바이트는 바뀌지만 값은 같다. 바이트가 달라야 옛
+        # 파일을 읽어 값을 견주는 길을 지난다(같은 바이트는 그 앞에서 끝난다).
+        before = shas()
+        monkeypatch.setattr(
+            test_services,
+            "_pick_reader",
+            reading(lambda one: dataclasses.replace(one, label="Force (다시 읽음)")),
+        )
+        reparse()
+        assert shas() != before, "이름표가 파일에 들어 바이트가 바뀐다"
+        assert listed()[result.json()["id"]]["stale"] is False
+        db.refresh(stored)
+        assert stored.curves_changed_at is None, "값이 같으면 바뀐 때를 안 찍는다"
+
+        # 단위를 바로잡아 다시 읽은 셈 — N 으로 읽던 힘을 kN 으로 고쳐 1000배가 됐다.
+        monkeypatch.setattr(
+            test_services,
+            "_pick_reader",
+            reading(
+                lambda one: dataclasses.replace(
+                    one,
+                    values=tuple(
+                        None if value is None else value * 1000 for value in one.values
+                    ),
+                )
+            ),
+        )
+        reparse()
+        old = listed()[result.json()["id"]]
+        assert old["stale"] is True, "다시 읽어 곡선 값이 바뀌었으면 옛 결과는 낡았다"
+        assert old["is_adopted"] is True, "채택은 풀지 않는다"
+        assert any(
+            "다시 읽어 곡선 값이 바뀌었습니다" in one["message"] for one in old["warnings"]
+        )
+        db.refresh(stored)
+        assert stored.curves_changed_at is not None
+        assert stored.source_replaced_at is None, "원본은 바뀌지 않았다"
+
+        # 다시 처리한 결과는 새 곡선의 것이다.
+        fresh = client.post(
+            "/api/processing/results",
+            json={"test_run_id": run["id"], "steps": STEPS},
+            headers=admin_headers,
+        )
+        assert fresh.status_code == 201, fresh.text
+        assert listed()[fresh.json()["id"]]["stale"] is False
+
+    def test_꼬리표만_바뀐_곡선은_값이_같다고_본다(self) -> None:
+        """라벨 · 원래 단위만 바뀐 곡선은 처리 결과를 안 바꾼다 — 바이트는 달라도 낡지 않았다.
+
+        값이 바뀌면 바뀐 것이고, 옛 파일을 못 읽으면 바뀐 것으로 본다(조용히 넘기면 낡은 결과가
+        안 보인다).
+        """
+        from app.shared import filestore
+        from matcore import curves
+        from matcore.parsers import Channel
+
+        values = (0.0, 1.0, 2.0)
+        old = curves.to_parquet([Channel("force", "힘", "N", values, "kN")])
+        stored = filestore.write_bytes(
+            old, relative_dir="values-changed", filename="raw.parquet"
+        )
+        relabeled = curves.to_parquet([Channel("force", "Force", "N", values, "N")])
+        assert relabeled != old, "바이트는 다르다"
+        assert not test_services._values_changed(
+            stored.sha256, stored.relative_path, relabeled
+        )
+        scaled = curves.to_parquet(
+            [Channel("force", "힘", "N", tuple(one * 1000 for one in values), "kN")]
+        )
+        assert test_services._values_changed(stored.sha256, stored.relative_path, scaled)
+        assert test_services._values_changed(None, "없는/곳.parquet", relabeled)

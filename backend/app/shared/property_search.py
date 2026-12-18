@@ -20,6 +20,14 @@
 문헌만 찾으면 반쪽이다 — 사내 재료의 선언 물성도 같은 물성이고, 값이 이미 SI 로
 저장돼 있어(`points[].value_si`) 같은 범위가 그대로 걸린다.
 
+## 문헌 값은 정의의 단위로 견준다 (2026-12-18)
+
+문헌 값(`value_num`)은 SI 가 아니라 **정의의 단위**로 저장된다 — 이관 정의는 거의 SI 지만
+물 접촉각은 `deg` 이고, 직접 만든 정의는 MPa · g/cm3 도 받는다(`declared_catalog.si_number`).
+범위는 SI 로 풀고, 문헌 쪽만 그 범위를 정의의 단위로 옮겨(`to_stored`) 건다. 전에는 SI 범위를
+그대로 걸어 「접촉각 90° 근처」 가 1.41~1.73 과 견줘졌다 — 81~99° 값이 120건인데 0건이었다.
+줄의 `value_si` 도 진짜 SI 로 낸다 — 사내 값과 한 줄에 서서 가까운 순으로 함께 선다.
+
 **권한은 여기서 안 건다.** 사내 재료 조회는 부르는 쪽이 `visible_materials` 를
 거친다 — 이 모듈은 값만 안다(그래프 모듈과 같은 분리).
 """
@@ -64,6 +72,7 @@ from app.modules.tests.models import TestConditionField, TestRun
 from app.modules.vocabulary.models import VocabularyTerm
 from app.shared import (
     declared_approval,
+    declared_catalog,
     declared_conditions,
     modulus_origin,
     representative,
@@ -261,6 +270,21 @@ def bounds(
     return low, high
 
 
+def to_stored(si: float, stored_unit: str | None) -> float:
+    """SI 숫자를 **문헌 값이 저장된 눈금**(정의의 단위)으로 — `declared_catalog.si_number`
+    의 반대.
+
+    단위가 없거나 눈금(HV · ShoreA)이거나 표가 모르는 기호면 그대로 둔다 — 그 값은 환산하지
+    않고 저장됐다. 범위의 열린 끝(±inf)도 그대로다. 환산은 단조 증가라 범위는 범위로 옮겨진다.
+    """
+    if math.isinf(si) or not stored_unit or units.scale(stored_unit) is not None:
+        return float(si)
+    try:
+        return units.from_si(si, stored_unit)
+    except units.UnknownUnit:
+        return float(si)
+
+
 def _dimension_of(si_unit: str) -> str | None:
     """정의의 기호에서 차원을 되찾는다. 모르면 `None` — 그때는 검사를 건너뛴다.
 
@@ -313,8 +337,13 @@ def catalog_hits(
     condition: ConditionFilter | None = None,
     min_tier: int | None = None,
     center: float | None = None,
+    stored_unit: str | None = None,
 ) -> list[Hit]:
     """문헌 값에서 찾는다.
+
+    `low` · `high` · `center` 는 SI 다(`convert` 면). 문헌 값은 **정의의 단위**
+    (`stored_unit`)로 저장돼 있어 그 눈금으로 옮겨 건다 — 머리말 「문헌 값은 정의의
+    단위로 견준다」.
 
     `term` 은 **파라미터형 물성에서 어느 변수인가**다(ADR 0029). 안 주고 찾으면
     Anand 의 `A`(1/s)와 `h0`(MPa)를 섞어서 답하게 된다.
@@ -326,13 +355,20 @@ def catalog_hits(
     점. 낱값처럼 내면 S-N 점이 많은 재료 하나가 50줄 창을 채웠다(2026-10-24 실측: 「피로한도」
     50줄이 15개 재료, 한 재료가 12줄).
     """
+    # 저장된 눈금의 범위 · 기준. 환산하지 않는 값(파라미터형 · 눈금)은 물은 숫자 그대로다.
+    stored_low, stored_high = (
+        (to_stored(low, stored_unit), to_stored(high, stored_unit)) if convert else (low, high)
+    )
+    stored_center = (
+        to_stored(center, stored_unit) if convert and center is not None else center
+    )
     filters: list[ColumnElement[bool]] = [
         CatalogValue.property_key == property_key,
         CatalogValue.value_num.is_not(None),
         # 원본 스냅샷에서 빠진 값은 찾아 주지 않는다(`mt_import.mark_missing`).
         CatalogValue.source_missing_at.is_(None),
-        CatalogValue.value_num >= low,
-        CatalogValue.value_num <= high,
+        CatalogValue.value_num >= stored_low,
+        CatalogValue.value_num <= stored_high,
     ]
     if term:
         filters.append(CatalogValue.conditions[parameters.TERM].astext == term)
@@ -354,8 +390,13 @@ def catalog_hits(
             _catalog_condition_si(condition.key).between(condition.low, condition.high)
         )
 
-    def shown(si: float) -> float:
-        return float(si) if not convert else units.from_si(si, unit)
+    def si_of(stored: float) -> float:
+        if not convert:
+            return float(stored)
+        return declared_catalog.si_number(float(stored), stored_unit)
+
+    def shown(stored: float) -> float:
+        return float(stored) if not convert else units.from_si(si_of(stored), unit)
 
     singles: Select[Any] = (
         select(CatalogValue, CatalogMaterial)
@@ -366,8 +407,8 @@ def catalog_hits(
             # 거리만으로 줄 세우면 둘의 순서가 DB 마음이라 같은 요청이 매번 다른 답을
             # 준다(시험이 이따금 빨갰다, 실측 2026-09-23).
             *(
-                (func.abs(CatalogValue.value_num - center), CatalogValue.value_num)
-                if center is not None
+                (func.abs(CatalogValue.value_num - stored_center), CatalogValue.value_num)
+                if stored_center is not None
                 else (CatalogValue.value_num,)
             )
         )
@@ -380,7 +421,7 @@ def catalog_hits(
                 world="catalog",
                 material_id=material.id,
                 material_name=material.name,
-                value_si=float(value.value_num),
+                value_si=si_of(value.value_num),
                 value_shown=shown(value.value_num),
                 unit_shown=unit,
                 quality_tier=value.quality_tier,
@@ -393,10 +434,14 @@ def catalog_hits(
     # 가장 가까운 점 — 기준 아래의 가장 큰 값과 위의 가장 작은 값 중 가까운 쪽(동점이면
     # 작은 쪽, `rank` 와 같다). 기준이 없으면 가장 작은 값.
     below = (
-        func.max(number).filter(number <= center) if center is not None else func.min(number)
+        func.max(number).filter(number <= stored_center)
+        if stored_center is not None
+        else func.min(number)
     )
     above = (
-        func.min(number).filter(number >= center) if center is not None else func.min(number)
+        func.min(number).filter(number >= stored_center)
+        if stored_center is not None
+        else func.min(number)
     )
     grouped: Select[Any] = (
         select(
@@ -425,7 +470,9 @@ def catalog_hits(
             CatalogSeries.source_detail,
         )
         .order_by(
-            func.min(func.abs(number - center)) if center is not None else func.min(number),
+            func.min(func.abs(number - stored_center))
+            if stored_center is not None
+            else func.min(number),
             CatalogSeries.id,
         )
         .limit(limit)
@@ -443,18 +490,18 @@ def catalog_hits(
         under,
         over,
     ) in db.execute(grouped).all():
-        if center is None or over is None:
+        if stored_center is None or over is None:
             closest = under
         elif under is None:
             closest = over
         else:
-            closest = under if center - under <= over - center else over
+            closest = under if stored_center - under <= over - stored_center else over
         made.append(
             Hit(
                 world="catalog",
                 material_id=material_id,
                 material_name=name,
-                value_si=float(closest),
+                value_si=si_of(closest),
                 value_shown=shown(closest),
                 unit_shown=unit,
                 quality_tier=tier,
@@ -976,8 +1023,11 @@ def si_unit_of(db: Session, property_key: str) -> str:
 class ValueRange:
     """목록을 **값의 범위**로 거른다 — 「항복강도 200~300 MPa 인 재료」(2026-10-03).
 
-    `low`·`high` 는 저장된 값과 같은 눈금이다(대개 SI). `unit` 은 물은 단위라 걸린 값을 그
-    단위로 되돌려 보여 준다. `raw` 면 환산표가 모르는 눈금(HV·ShoreA)이라 그대로 견준다.
+    `low`·`high` 는 **SI** 다 — 사내 값(잰 값 · 선언)과 그대로 견준다. 문헌 값은 정의의
+    단위(`stored_unit`)로 저장돼 있어 `clauses` 가 그 눈금으로 옮겨 건다(2026-12-18 —
+    전에는 SI 범위를 그대로 걸어 deg 로 저장된 접촉각이 하나도 안 걸렸다). `unit` 은 물은
+    단위라 걸린 값을 그 단위로 되돌려 보여 준다. `raw` 면 환산표가 모르는
+    눈금(HV·ShoreA)이라 그대로 견준다.
     """
 
     key: str
@@ -985,13 +1035,17 @@ class ValueRange:
     high: float
     unit: str
     raw: bool
+    stored_unit: str | None = None
+
+    def _stored(self, si: float) -> float:
+        return si if self.raw else to_stored(si, self.stored_unit)
 
     def clauses(self) -> list[ColumnElement[bool]]:
         return [
             CatalogValue.property_key == self.key,
             CatalogValue.value_num.is_not(None),
-            CatalogValue.value_num >= self.low,
-            CatalogValue.value_num <= self.high,
+            CatalogValue.value_num >= self._stored(self.low),
+            CatalogValue.value_num <= self._stored(self.high),
             # 원본 스냅샷에서 빠진 값은 걸지 않는다(`mt_import.mark_missing`).
             CatalogValue.source_missing_at.is_(None),
             # 변수 달린 값(Prony 의 E0 …)은 그 물성의 스칼라가 아니다 — 값 검색과 같은 규칙
@@ -1002,8 +1056,11 @@ class ValueRange:
             ),
         ]
 
-    def shown(self, value: float) -> float:
-        return value if self.raw else units.from_si(value, self.unit)
+    def shown(self, stored: float) -> float:
+        """**문헌 값**(저장된 눈금)을 물은 단위로."""
+        if self.raw:
+            return stored
+        return units.from_si(declared_catalog.si_number(stored, self.stored_unit), self.unit)
 
 
 def value_range(
@@ -1015,8 +1072,9 @@ def value_range(
 ) -> ValueRange | None:
     """값 범위 인자를 푼다. **단위가 없거나 안 맞으면 거절한다** — 짐작하면 조용히 틀린다.
 
-    값은 SI 로 저장돼 있어 200 MPa 는 `200,000,000` 이다. 단위 없이 「200」 을 그대로 걸면
-    8 Pa 짜리가 나온다(`shared/property_search` 머리말 — 같은 이유, 같은 환산).
+    범위는 SI 로 푼다 — 200 MPa 는 `200,000,000` 이다. 단위 없이 「200」 을 그대로 걸면
+    8 Pa 짜리가 나온다(`shared/property_search` 머리말 — 같은 이유, 같은 환산). 문헌 값과는
+    정의의 단위로 옮겨 견준다(`ValueRange.clauses`).
     """
     if key is None:
         if unit or minimum is not None or maximum is not None:
@@ -1070,6 +1128,7 @@ def value_range(
         high=high,
         unit=unit if raw else (units.canonical(unit) or unit),
         raw=raw,
+        stored_unit=si_unit or None,
     )
 
 

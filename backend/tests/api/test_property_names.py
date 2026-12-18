@@ -14,6 +14,7 @@ MCP/AI 가 값을 묻기 전에 거치는 자리다. 여기가 틀리면 그 뒤
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import pytest
@@ -925,6 +926,73 @@ class Test값으로_찾기:
         )
         assert bad.status_code == 422
         assert bad.json()["error"]["code"] == "MNX-CATALOG-0031"
+
+    def test_정의_단위가_SI_가_아니면_그_단위로_견준다(
+        self, client: TestClient, db: Session, admin_headers: dict[str, str]
+    ) -> None:
+        """**문헌 값은 정의의 단위로 저장된다** — 물 접촉각은 deg 다(2026-12-18).
+
+        전에는 범위를 SI(rad)로 풀어 저장된 deg 숫자와 그대로 견줘, 81~99° 값이 120건인데
+        「90° 근처」 도 목록의 「81~99°」 거르기도 0건이었다.
+        """
+        key = "physical.contact_angle_water"
+        material = CatalogMaterial(mt_id=4, name="PTFE", category="polymer")
+        db.add(material)
+        db.add(
+            CatalogDefinition(
+                mt_id=777_020,
+                key=key,
+                name="물 접촉각",
+                domain="physical",
+                si_unit="deg",
+                value_type="number",
+            )
+        )
+        db.flush()
+        for at, angle in enumerate((70.0, 88.0, 95.0, 110.0)):
+            db.add(
+                CatalogValue(
+                    mt_id=777_030 + at,
+                    material_id=material.id,
+                    property_key=key,
+                    value_num=angle,
+                    unit="deg",
+                    quality_tier=2,
+                )
+            )
+        db.commit()
+
+        got = client.get(
+            SEARCH, params={"q": key, "unit": "deg", "near": 90}, headers=admin_headers
+        )
+        assert got.status_code == 200, got.text
+        hits = got.json()["hits"]
+        assert [one["value"] for one in hits] == pytest.approx([88.0, 95.0])
+        assert hits[0]["unit"] == "deg"
+        # 줄의 `value_si` 는 세계와 상관없이 SI 다 — 사내 값(rad)과 한 줄에 선다.
+        assert hits[0]["value_si"] == pytest.approx(math.radians(88.0))
+
+        # 다른 단위로 물어도 같은 값이 걸린다 — 범위는 SI 로 풀고 문헌 쪽만 정의 단위로 옮긴다.
+        in_rad = client.get(
+            SEARCH,
+            params={"q": key, "unit": "rad", "min": 1.5, "max": 1.7},
+            headers=admin_headers,
+        ).json()
+        assert [one["value"] for one in in_rad["hits"]] == pytest.approx(
+            [math.radians(88.0), math.radians(95.0)]
+        )
+
+        listed = client.get(
+            "/api/catalog/materials",
+            params={"value_key": key, "value_unit": "deg", "value_min": 81, "value_max": 99},
+            headers=admin_headers,
+        )
+        assert listed.status_code == 200, listed.text
+        items = listed.json()["items"]
+        assert [one["name"] for one in items] == ["PTFE"]
+        matched = items[0]["matched"]
+        assert (matched["count"], matched["unit"]) == (2, "deg")
+        assert (matched["low"], matched["high"]) == pytest.approx((88.0, 95.0))
 
     def test_사내와_안_이어졌으면_그렇다고_말한다(
         self, client: TestClient, admin_headers: dict[str, str], values: CatalogMaterial

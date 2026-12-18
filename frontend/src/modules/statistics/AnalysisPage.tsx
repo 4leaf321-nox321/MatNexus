@@ -96,11 +96,29 @@ export default function AnalysisPage() {
 }
 
 /** 빠진 건수 — **말하지 않으면 n 이 설명되지 않는다.** 0 이면 줄이 사라진다. */
-function Skipped({ count }: { count: number }) {
+function Skipped({ count, entered = 0 }: { count: number; entered?: number }) {
+  return (
+    <>
+      {count > 0 && (
+        <p className="text-muted-foreground mt-2 text-xs">
+          채택되지 않아 {count}건이 빠졌습니다 — 처리·채택을 마치면 여기에 들어옵니다.
+        </p>
+      )}
+      <Entered count={entered} />
+    </>
+  )
+}
+
+/**
+ * 처리에서 **사람이 넣은** 탄성계수라 뺀 값 수(2026-12-18) — 「직접 입력」 으로 친 값이나 재료에 적은
+ * 값은 잰 값이 아니다. 카드 · 물성 지도 · 값 검색과 같은 판정이다.
+ */
+function Entered({ count }: { count: number }) {
   if (count === 0) return null
   return (
     <p className="text-muted-foreground mt-2 text-xs">
-      채택되지 않아 {count}건이 빠졌습니다 — 처리·채택을 마치면 여기에 들어옵니다.
+      처리에서 넣은 탄성계수 {count}건은 잰 값이 아니라 뺐습니다 — 「직접 입력」 으로 친 값이나
+      재료에 적은 값입니다.
     </p>
   )
 }
@@ -288,7 +306,10 @@ function CompareTab() {
           </Table>
         </div>
       )}
-      <Skipped count={compare.data?.skipped_unadopted ?? 0} />
+      <Skipped
+        count={compare.data?.skipped_unadopted ?? 0}
+        entered={compare.data?.entered_count ?? 0}
+      />
     </div>
   )
 }
@@ -586,7 +607,7 @@ function DistributionTab() {
           </Table>
         </div>
       )}
-      <Skipped count={data?.skipped_unadopted ?? 0} />
+      <Skipped count={data?.skipped_unadopted ?? 0} entered={data?.entered_count ?? 0} />
     </div>
   )
 }
@@ -742,6 +763,7 @@ function SpecGapTab() {
           선언은 있으나 잰 값이 없어 못 견준 항목: {data.unmatched_items.join(' · ')}
         </p>
       )}
+      <Entered count={data?.entered_count ?? 0} />
     </div>
   )
 }
@@ -874,7 +896,7 @@ function TrendTab() {
       <p className="text-muted-foreground mt-2 text-xs">
         해는 <strong>시험일</strong> 기준입니다 — 옛 시험을 오늘 올려도 그 해로 셉니다.
       </p>
-      <Skipped count={data?.skipped_unadopted ?? 0} />
+      <Skipped count={data?.skipped_unadopted ?? 0} entered={data?.entered_count ?? 0} />
     </div>
   )
 }

@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import statistics
 import uuid
@@ -1554,11 +1555,18 @@ def _store_curves(db: Session, run: TestRun, parsed: ParsedTest, *, version: str
     다시 파싱하면 이전 것을 **전부** 지우고 새로 쓴다. 다시 읽기은 새 사실이 아니라
     같은 원본의 다시 읽기다 — 옛 곡선이 남으면 어느 것이 현재인지 화면이 판단해야
     하고, 프로파일을 고쳐 곡선 수가 줄면 없어진 것이 남는다.
+
+    **값이 바뀌었으면 시험에 그때를 남긴다**(`TestRun.curves_changed_at`, 2026-12-18) — 그 전의
+    처리 결과가 「낡음」 으로 보이게(`result_staleness`). 있던 곡선이 없어져도 바뀐 것이다. 옛
+    파일은 같은 이름으로 덮이므로 **쓰기 전에** 견준다(`_values_changed`).
     """
     directory = f"{filestore.run_dir(run.id, run.created_at)}/curves"
+    before: dict[str, tuple[str | None, str]] = {}
     for existing in db.scalars(select(Curve).where(Curve.test_run_id == run.id)):
+        before[existing.key] = (existing.sha256, existing.storage_path)
         db.delete(existing)
     db.flush()
+    changed = False
 
     # **마지막 문**(2026-10-20) — 어느 파서가 내든 키는 시험 안에서 하나씩, 칸 길이 안으로.
     # 같은 키가 둘이면 두 번째 파일이 첫 번째를 덮고(같은 파일 이름) 저장은 막힌다.
@@ -1577,6 +1585,8 @@ def _store_curves(db: Session, run: TestRun, parsed: ParsedTest, *, version: str
         if key != curve.key:
             renamed.append(f"곡선 '{curve.label or curve.key}' 을 '{key}' 로 저장했습니다.")
         payload = curves.to_parquet(curve.channels)
+        if key in before and not changed:
+            changed = _values_changed(*before[key], payload)
         stored = filestore.write_bytes(
             payload, relative_dir=directory, filename=f"{key}.parquet"
         )
@@ -1610,7 +1620,30 @@ def _store_curves(db: Session, run: TestRun, parsed: ParsedTest, *, version: str
                 or {},
             )
         )
+    if changed or set(before) - taken:
+        run.curves_changed_at = _now()
     return renamed
+
+
+def _values_changed(sha256: str | None, path: str, payload: bytes) -> bool:
+    """다시 읽은 곡선이 옛 곡선과 **값이** 다른가 — 옛 파일을 덮어쓰기 전에 부른다.
+
+    같은 바이트면 같다(같은 것을 다시 읽으면 대개 이 길이다). 바이트가 다르면 옛 파일을 읽어
+    **모든 채널**의 값 지문(`curves.fingerprint`)을 견준다 — 라벨 · 원래 단위 같은 꼬리표만
+    바뀐 것은 처리 결과를 안 바꾸고, `Curve.fingerprint` 는 정의한 채널만 봐서 처리가 쓰는 다른
+    채널(시간 등)이 바뀐 것을 놓친다. 옛 파일을 못 읽으면 바뀐 것으로 본다 — 조용히 넘기면
+    낡은 결과가 안 보인다.
+    """
+    if sha256 and hashlib.sha256(payload).hexdigest() == sha256:
+        return False
+    try:
+        old = curves.read_columns(filestore.read_bytes(path))
+    except Exception:
+        logger.warning(
+            "다시 읽기 전 곡선을 못 읽어 바뀐 것으로 봅니다: %s", path, exc_info=True
+        )
+        return True
+    return curves.fingerprint(old) != curves.fingerprint(curves.read_columns(payload))
 
 
 def _store_summary(db: Session, run: TestRun, parsed: ParsedTest) -> None:

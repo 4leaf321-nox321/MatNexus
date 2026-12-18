@@ -254,6 +254,17 @@ describe('사양 대비', () => {
     expect(screen.getByText('20 °C')).toBeInTheDocument()
   })
 
+  it('처리에서 넣은 탄성계수를 잰 값에서 뺐으면 그 수를 말한다', async () => {
+    // 2026-12-18: 「직접 입력」 으로 친 E · 재료에 적은 E 는 잰 값이 아니다 — 서버가 빼고 수를
+    // 준다. 말하지 않으면 n 이 왜 줄었는지 모른다.
+    specGap.mockResolvedValue({ rows: [ROW], unmatched_items: [], entered_count: 2 })
+    mount('spec')
+    expect(
+      await screen.findByText(/처리에서 넣은 탄성계수 2건은 잰 값이 아니라 뺐습니다/)
+    ).toBeInTheDocument()
+    expect(screen.getByText('+55.0%')).toBeInTheDocument()
+  })
+
   it('견준 온도와 미기재 · 다른 온도의 수를 보이고, 그 온도의 잰 값이 없는 줄을 「차이 없음」 과 가른다', async () => {
     specGap.mockResolvedValue({
       rows: [

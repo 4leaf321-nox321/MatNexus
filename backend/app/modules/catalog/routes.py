@@ -2746,8 +2746,10 @@ def search_by_property(
 
     ## 단위가 필수인 이유
 
-    값은 SI 로 저장돼 있어 200MPa 는 `200,000,000` 이다. 사람은 「200」 이라고
+    범위는 SI 로 풀어 200MPa 는 `200,000,000` 이다. 사람은 「200」 이라고
     치는데 그대로 걸면 **8 Pa 짜리가 나온다.** 짐작해서 답하면 조용히 틀린다.
+    문헌 값은 정의의 단위로 저장돼 있어(물 접촉각은 deg) 그 눈금으로 옮겨 견주고,
+    줄의 `value_si` 는 세계와 상관없이 SI 다.
 
     ## 갈리면 값을 안 찾는다
 
@@ -2885,6 +2887,8 @@ def search_by_property(
             condition=cond,
             center=center,
             min_tier=min_tier,
+            # 문헌 값은 정의의 단위로 저장돼 있다 — 범위를 그 눈금으로 옮겨 건다(deg 접촉각).
+            stored_unit=chosen.si_unit,
         )
         hits += part
         parts.append(len(part))

@@ -45,6 +45,8 @@ def _run(
     division: str | None = None,
     adopt: bool = True,
     label: str = "인장강도",
+    extra_scalars: list[dict[str, Any]] | None = None,
+    steps: list[dict[str, Any]] | None = None,
 ) -> TestRun:
     """시험 하나 + 채택된 처리 결과. **채택이 있어야 물성으로 센다**(ADR 0007)."""
     sample = client.post(
@@ -74,8 +76,10 @@ def _run(
             test_run_id=run.id,
             source_curve_key="raw",
             scalars=[
-                {"key": "tensile_strength", "label": label, "value": value, "si_unit": "Pa"}
+                {"key": "tensile_strength", "label": label, "value": value, "si_unit": "Pa"},
+                *(extra_scalars or []),
             ],
+            steps_snapshot=steps,
             storage_path=f"x/{run.id}.parquet",
             row_count=1,
             sha256="0" * 64,
@@ -231,6 +235,85 @@ class Test사양_대비:
         assert row["measured_mean"] == pytest.approx(310.0)
         assert row["gap_ratio"] == pytest.approx(0.55)
         assert body["unmatched_items"] == ["열전도율"]
+
+    def test_처리에서_넣은_탄성계수는_잰_값으로_안_센다(
+        self, client: TestClient, db: Session, admin_headers: dict[str, str]
+    ) -> None:
+        """**「직접 입력」 으로 돌린 탄성계수는 사람이 넣은 값이다**(2026-12-18,
+        `modulus_origin`).
+
+        전에는 잰 값으로 세어, 재료에 적은 210.58 GPa 를 넣은 결과가 그 선언과 0% 로 견줘졌다 —
+        자기 자신과 견준 줄이다. 카드 · 물성 지도 · 값 검색은 진작 갈라 왔다.
+        """
+        from app.modules.materials.models import Material
+
+        ensure_builtin_test_types(db)
+        db.commit()
+        made = _material(client, admin_headers, "SECC")
+
+        def modulus(value: float) -> list[dict[str, Any]]:
+            return [
+                {"key": "youngs_modulus", "label": "탄성계수", "value": value, "si_unit": "Pa"}
+            ]
+
+        def step(**options: Any) -> list[dict[str, Any]]:
+            return [{"plugin": "tensile.elastic_modulus", "options": options}]
+
+        declared = {"method": "manual", "manual_modulus": "@declared_youngs_modulus"}
+        _run(
+            client,
+            db,
+            admin_headers,
+            made,
+            value=300.0,
+            extra_scalars=modulus(210.58e9),
+            steps=step(**declared),
+        )
+        _run(
+            client,
+            db,
+            admin_headers,
+            made,
+            value=310.0,
+            extra_scalars=modulus(150e9),
+            steps=step(method="manual", manual_modulus=150e9),
+        )
+        # 곡선에서 잰 E 하나 — 이것만 센다.
+        _run(
+            client,
+            db,
+            admin_headers,
+            made,
+            value=320.0,
+            extra_scalars=modulus(190e9),
+            steps=step(method="chord"),
+        )
+        material = db.get(Material, uuid.UUID(made["id"]))
+        assert material is not None
+        material.declared_properties = [
+            {"item": "탄성계수", "points": [{"temperature_k": 293.15, "value_si": 210.58e9}]},
+        ]
+        db.commit()
+
+        spec = client.get("/api/statistics/analysis/spec-gap", headers=admin_headers).json()
+        row = next(one for one in spec["rows"] if one["item"] == "탄성계수")
+        assert row["measured_count"] == 1, (
+            "선언값을 넣은 결과 · 손으로 친 결과는 잰 값이 아니다"
+        )
+        assert row["measured_mean"] == pytest.approx(190e9)
+        assert spec["entered_count"] == 2, (
+            "뺀 수를 함께 말한다 — 조용히 빼면 n 이 설명되지 않는다"
+        )
+
+        compare = client.get(
+            f"/api/statistics/analysis/compare?material_ids={made['id']}",
+            headers=admin_headers,
+        ).json()
+        cells = {one["scalar_key"]: one for one in compare["materials"][0]["scalars"]}
+        assert cells["youngs_modulus"]["count"] == 1
+        assert cells["youngs_modulus"]["mean"] == pytest.approx(190e9)
+        assert cells["tensile_strength"]["count"] == 3, "인장강도는 그대로 잰 값이다"
+        assert compare["entered_count"] == 2
 
 
 class Test추이:

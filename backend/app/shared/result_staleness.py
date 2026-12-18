@@ -16,6 +16,8 @@
 ## 무엇을 견주나
 
     원본 교체   결과를 만든 뒤 원본 파일을 바꿨다(`run.source_replaced_at`) — 옛 곡선의 결과
+    다시 읽기   결과를 만든 뒤 다시 읽어 곡선 값이 바뀌었다(`run.curves_changed_at`,
+                2026-12-18) — 형식을 고쳐 다시 읽으면 원본은 그대로인데 곡선이 바뀐다
     치수        단계 옵션이 `@specimen_…` 으로 받은 값(결과의 `stages[].options`)과 **지금 이
                 시험에 주어질 값**(`curvedata.specimen_scalars` — 시험 → 시편 → 규격 공칭 →
                 재료 스펙 두께 순)이 다르다
@@ -117,6 +119,15 @@ def replaced(result: ProcessingResult, run: TestRun) -> bool:
     return run.source_replaced_at is not None and result.created_at < run.source_replaced_at
 
 
+def reread(result: ProcessingResult, run: TestRun) -> bool:
+    """다시 읽어 곡선 값이 바뀐 뒤에 만든 결과가 아니면 옛 곡선의 것이다(2026-12-18).
+
+    전에는 원본 교체만 봐서, 형식을 고쳐 다시 읽은 곡선(단위가 바뀌면 값이 통째로 몇 배)의 옛
+    결과가 채택 · 통계 · 카드로 그대로 갔다.
+    """
+    return run.curves_changed_at is not None and result.created_at < run.curves_changed_at
+
+
 def reasons(
     db: Session, run: TestRun, result: ProcessingResult, *, now: Current | None = None
 ) -> list[str]:
@@ -126,6 +137,12 @@ def reasons(
         found.append(
             "이 결과를 만든 뒤 원본 파일이 바뀌었습니다 — 옛 곡선으로 낸 값입니다. 새 "
             "원본으로 다시 처리하세요."
+        )
+    elif reread(result, run):
+        # 원본을 바꾸면 다시 읽기가 따라오므로 둘 다 찍힌다 — 같은 말을 두 번 하지 않는다.
+        found.append(
+            "이 결과를 만든 뒤 시험을 다시 읽어 곡선 값이 바뀌었습니다 — 옛 곡선으로 낸 "
+            "값입니다. 같은 레시피로 다시 처리하세요."
         )
     changes = dimension_changes(result, now if now is not None else current(db, run))
     if changes:
