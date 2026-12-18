@@ -20,6 +20,16 @@
 직선)이면
 C2 가 격자 끝에 붙는다 — 그때는 Norton 과 같은 식이라 그렇게 말하고 Norton 을 권한다.
 
+**응력과 온도가 함께만 바뀌었으면 n 과 Q 를 가를 수 없다**(2026-12-18 기능 점검). ln σ 와
+1/T 가 한 줄로 움직이면 「응력이 올라 빨라졌나, 온도가 올라 빨라졌나」 를 데이터가 말하지
+않는다 — 최소제곱은 그래도 답을 내고 R² 는 1 에 붙는다. 실측: 참값 n = 5 · Q = 150 kJ/mol 을
+25 ℃ @ 20 MPa 두 건 · 125 ℃ @ 30 MPa 두 건으로 맞추면 n = 42.4 · Q = 0.24 kJ/mol ·
+R² = 0.99999 가
+경고 없이 나왔고, 온도마다 응력 하나(10 · 15 · 20 MPa @ 25 · 75 · 125 ℃)면 속도 조합 216개 중
+100개가 `exp` 넘침으로 500, 나머지는 n = 36~82 · A = 0 이었다. 둘의 상관으로 막는다
+(`COLLINEAR_VIF`) — 흔한 설계(고온일수록 낮은 응력, 온도마다 응력 둘 이상)는 VIF 8~11 이고
+위 둘은 무한대 · 4,406 이다. A · C1 이 수 범위를 넘으면(`EXP_LIMIT`) 그것도 말하고 멈춘다.
+
 응력은 Pa, 시간은 s, 온도는 K — 레지스트리의 값은 SI 다. Norton A 의 단위는 1/(s·Pa^n) 이라
 덱 단위계로 옮길 때 응력 단위가 n 제곱으로 들어간다(`deck.norton`).
 """
@@ -57,6 +67,13 @@ SAME_TEMPERATURE = 1.0
 #: Garofalo C2 격자 — 1/σ 의 이 배수 범위를 로그로 훑는다.
 C2_SPAN = (1e-3, 1e2)
 C2_POINTS = 400
+
+#: ln σ 와 1/T 가 이만큼 함께 움직이면(분산 팽창 인수 1/(1 - r²)) n 과 Q 를 가를 수 없다고
+#: 본다 — 상관 |r| ≈ 0.995. 흔한 설계는 8~11 이다(머리말).
+COLLINEAR_VIF = 100.0
+
+#: `exp` 에 넣을 수 있는 로그 값의 폭 — 넘으면 float 가 넘치거나(`OverflowError`) 0 이 된다.
+EXP_LIMIT = 700.0
 
 
 # ── 시험 하나 ─────────────────────────────────────────────────────────────
@@ -194,6 +211,13 @@ def _r2(target: np.ndarray, ss_res: float) -> float:
     return 1.0 - ss_res / total if total > 0 else 1.0
 
 
+def _correlation(first: np.ndarray, second: np.ndarray) -> float:
+    """두 열의 상관 r. 한쪽이 움직이지 않으면 1 — 가를 정보가 없다."""
+    x, y = first - first.mean(), second - second.mean()
+    spread = math.sqrt(float(np.sum(x * x)) * float(np.sum(y * y)))
+    return float(np.sum(x * y)) / spread if spread > 0 else 1.0
+
+
 def creep_law(members: list[Member]) -> GroupOutcome:
     """Norton(± Arrhenius)과 Garofalo 를 함께 맞춘다."""
     points = _points(members)
@@ -210,12 +234,27 @@ def creep_law(members: list[Member]) -> GroupOutcome:
     warnings: list[str] = []
     if many and len(points) < 3:
         raise GroupError("온도가 둘 이상이면 시험이 3건 이상 있어야 Q 까지 정해집니다.")
+    if many:
+        r = _correlation(ln_sigma, 1.0 / temperature)
+        if 1.0 - r * r <= 1.0 / COLLINEAR_VIF:
+            raise GroupError(
+                f"응력과 온도가 함께만 바뀌었습니다(ln σ 와 1/T 의 상관 |r| = {abs(r):.4f}) — "
+                "응력 지수 n 과 활성화 에너지 Q 를 가를 수 없습니다. 맞추면 R² 는 1 에 붙지만 "
+                "n · Q 는 뜻이 없습니다. 같은 온도에서 응력을 넓게 둘 이상, 또는 같은 "
+                "응력에서 온도를 둘 이상 시험해 더하세요."
+            )
 
     columns = [np.ones_like(ln_sigma), ln_sigma] + ([-1.0 / temperature] if many else [])
     design = np.column_stack(columns)
     solution, ss_res = _solve(design, ln_rate)
-    norton_a = float(math.exp(solution[0]))
     norton_n = float(solution[1])
+    if abs(float(solution[0])) > EXP_LIMIT:
+        raise GroupError(
+            f"Norton 의 A 가 수 범위를 넘습니다(ln A = {float(solution[0]):.4g}, "
+            f"n = {norton_n:.4g}) — 맞춘 계수가 비현실적입니다. 응력 · 온도 · 속도의 단위와 "
+            "시험 조건을 확인하세요."
+        )
+    norton_a = float(math.exp(solution[0]))
     q_over_r = float(solution[2]) if many else 0.0
     values: dict[str, float] = {
         "norton_a": norton_a,
@@ -243,10 +282,20 @@ def creep_law(members: list[Member]) -> GroupOutcome:
         warnings.append(
             "응력이 클수록 크리프가 느려지는 모양입니다(n ≤ 0) — 데이터를 확인하세요."
         )
+    if len(points) == design.shape[1]:
+        warnings.append(
+            f"시험 수({len(points)}건)가 식의 계수 수와 같아 식이 점을 그대로 지납니다 — "
+            "R² 가 1 이어도 맞음을 말하지 않습니다. 시험을 더하면 흩어짐이 보입니다."
+        )
 
     garofalo = _garofalo(sigma, temperature, ln_rate, many) if len(points) >= 4 else None
-    if garofalo is None:
+    if len(points) < 4:
         warnings.append("Garofalo 는 시험이 4건 이상일 때만 맞춥니다.")
+    elif garofalo is None:
+        warnings.append(
+            "Garofalo 를 맞추지 못했습니다 — 계수가 수 범위를 넘었습니다. 덱은 Norton 을 "
+            "쓰세요."
+        )
     else:
         c1, c2, c3, c4, ss, at_edge = garofalo
         values.update(
@@ -295,6 +344,9 @@ def _garofalo(
     if best is None:
         return None
     ss, index, solution = best
+    if abs(float(solution[0])) > EXP_LIMIT:
+        # C1 이 float 를 넘친다 — 넘침(500)이나 0 대신 「못 맞춤」 이다.
+        return None
     at_edge = index in (0, len(grid) - 1)
     c4 = float(solution[2]) if many else 0.0
     return (

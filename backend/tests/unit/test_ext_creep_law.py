@@ -110,6 +110,65 @@ def test_조건이_빠지면_누구인지_말한다() -> None:
         law.creep_law(members)
 
 
+def _norton(sigma: float, celsius: float, n: float = 5.0, q: float = 150e3) -> float:
+    return float(1e-30 * sigma**n * math.exp(-q / (R * (celsius + 273.15))))
+
+
+@pytest.mark.parametrize(
+    "design",
+    [
+        # 서로 다른 점이 둘뿐 — 25 ℃ @ 20 MPa 두 건 · 125 ℃ @ 30 MPa 두 건(기능 점검 실측).
+        [(20e6, 25.0), (20e6, 25.0), (30e6, 125.0), (30e6, 125.0)],
+        # 온도마다 응력 하나 — 응력이 온도와 함께 오른다.
+        [(10e6, 25.0), (15e6, 75.0), (20e6, 125.0)],
+    ],
+)
+def test_응력과_온도가_함께만_바뀌면_n_과_Q_를_가르지_않는다(
+    design: list[tuple[float, float]],
+) -> None:
+    """**최소제곱은 그래도 답을 내고 R² 는 1 에 붙는다**(2026-12-18 기능 점검).
+
+    전에는 참값 n = 5 · Q = 150 kJ/mol 을 첫 설계로 맞추면 n = 42.4 · Q = 0.24 kJ/mol ·
+    R² = 0.99999 가 경고 없이 나왔고, 둘째 설계는 속도가 조금만 흩어져도 `exp` 가 넘쳐 500 이
+    났다. 흩어짐(±10 %)을 넣어 실제 시험처럼 만든다.
+    """
+    scatter = (1.1, 0.9, 1.05, 0.95)
+    points = [
+        (sigma, celsius + 273.15, _norton(sigma, celsius) * scatter[index])
+        for index, (sigma, celsius) in enumerate(design)
+    ]
+    with pytest.raises(GroupError, match="함께만 바뀌었습니다"):
+        law.creep_law(_members(points))
+
+
+def test_고온일수록_낮은_응력이어도_온도마다_응력이_둘이면_가른다() -> None:
+    """흔한 설계 — 높은 온도에서는 시험 시간을 맞추려고 응력을 낮춘다(상관 0.93, VIF 7.6).
+
+    같은 온도 안의 응력 차이가 n 을, 온도 차이가 Q 를 정한다 — 막으면 안 된다.
+    """
+    design = [(200e6, 500.0), (300e6, 500.0), (100e6, 550.0), (150e6, 550.0)]
+    design += [(50e6, 600.0), (80e6, 600.0)]
+    points = [(sigma, celsius + 273.15, _norton(sigma, celsius)) for sigma, celsius in design]
+    outcome = law.creep_law(_members(points))
+    assert outcome.values["norton_n"] == pytest.approx(5.0, rel=1e-6)
+    assert outcome.values["activation_energy"] == pytest.approx(150e3, rel=1e-6)
+
+
+def test_A_가_수_범위를_넘으면_0_대신_멈춘다() -> None:
+    """한 온도에서 응력 20 % 차이에 속도가 1만 배 — n ≈ 50, ln A ≈ -835. 전에는 A = 0 으로
+    카드에 담겼다(넘침 쪽이면 500)."""
+    points = [(10e6, 300.0, 1e-9), (12e6, 300.0, 1e-5)]
+    with pytest.raises(GroupError, match="수 범위를 넘습니다"):
+        law.creep_law(_members(points))
+
+
+def test_시험_수가_계수_수와_같으면_R2_가_뜻이_없다고_말한다() -> None:
+    points = [(sigma, 300.0, 2e-30 * sigma**4) for sigma in (10e6, 30e6)]
+    outcome = law.creep_law(_members(points))
+    assert outcome.values["norton_n"] == pytest.approx(4.0, rel=1e-6)
+    assert any("점을 그대로 지납니다" in one for one in outcome.warnings)
+
+
 def _norton_deck(rows: list[dict[str, Any]]) -> export.Deck:
     return export.Deck(
         name="SAC",
