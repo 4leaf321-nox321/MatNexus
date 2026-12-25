@@ -167,7 +167,9 @@ def garofalo(deck: Deck) -> tuple[str, list[float]]:
         Need("elastic", values=("youngs_modulus", "poisson_ratio")),
         Need("elastic", values=("density",), optional=True),
         Need("thermal", optional=True),
-        Need("model_params", rows_min=3),
+        # **그 식의 한 벌이 있어야 「가능」 이다**(2026-12-22) — 줄 수만 보던 때 아무 벌이 든
+        # 카드의 형식 목록에 떠, 누르면 거절했다. 렌더러가 쓰는 읽기를 그대로 건다.
+        Need("model_params", rows_min=3, check=garofalo),
     ),
 )
 def render_ansys_creep(deck: Deck) -> Rendered:
@@ -267,7 +269,7 @@ def norton(deck: Deck) -> tuple[str, list[float], bool]:
         Need("elastic", values=("youngs_modulus", "poisson_ratio")),
         Need("elastic", values=("density",), optional=True),
         Need("thermal", optional=True),
-        Need("model_params", rows_min=2),
+        Need("model_params", rows_min=2, check=norton),
     ),
 )
 def render_ansys_creep_norton(deck: Deck) -> Rendered:

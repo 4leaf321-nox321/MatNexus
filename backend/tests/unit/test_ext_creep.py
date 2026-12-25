@@ -128,3 +128,45 @@ def test_같은_꼴이_아니면_까닭을_들고_멈춘다(
 ) -> None:
     with pytest.raises(export.ExportError, match=said):
         export.render("ansys_creep", _deck(_rows(group, terms)), SI)
+
+
+#: Anand 9항 — 크리프 벌이 아니다. 줄은 9 라 「3줄 이상」 은 넘는다.
+ANAND = [
+    ("s0", 23.65, "MPa"),
+    ("Q/R", 9580.0, "K"),
+    ("A", 3175.0, "1/s"),
+    ("xi", 4.0, "1"),
+    ("m", 0.263, "1"),
+    ("h0", 183000.0, "MPa"),
+    ("s_hat", 31.3, "MPa"),
+    ("n", 0.011, "1"),
+    ("a", 1.77, "1"),
+]
+
+
+def test_그_식의_벌이_있을_때만_형식_목록에_뜬다() -> None:
+    """2026-12-22 기능 점검 F3 — 요구가 「모델 파라미터 3줄 이상」 뿐이라 Anand 벌이 든
+    카드에도 Garofalo · Norton 덱이 「가능」 으로 떴고, 누르면 렌더러가 거절했다. 목록과
+    내려받기가 같은 답을 해야 한다 — 거절할 때는 렌더러의 그 말로."""
+    anand = _deck(_rows("basit2015", ANAND, model="anand"))
+    for key in ("ansys_creep", "ansys_creep_norton"):
+        missing = export.missing_for(anand, key)
+        assert missing, f"{key} 가 Anand 벌을 「가능」 이라 한다"
+        assert key not in export.available_formats(anand)
+        with pytest.raises(export.ExportError) as caught:
+            export.render(key, anand, SI)
+        # 「푸아송비 · 밀도가 없다」 같은 일반 문구가 아니라 렌더러의 까닭 그대로다.
+        assert str(caught.value) == " ".join(missing)
+
+    pang = _deck(_rows("pang2004", PANG))
+    assert not export.missing_for(pang, "ansys_creep")
+    assert "ansys_creep" in export.available_formats(pang)
+    assert export.missing_for(pang, "ansys_creep_norton")
+
+
+def test_블록이_모자라면_전처럼_모자란_것을_말한다() -> None:
+    """사전 판정은 블록 요구가 다 찼을 때만 — 푸아송비가 없으면 그것부터 말한다."""
+    bare = _deck(_rows("pang2004", PANG))
+    bare.blocks["elastic"]["values"].pop("poisson_ratio")
+    missing = export.missing_for(bare, "ansys_creep")
+    assert len(missing) == 1 and "푸아송" in missing[0], missing

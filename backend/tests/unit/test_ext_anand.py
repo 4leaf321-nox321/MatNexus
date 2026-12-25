@@ -75,10 +75,15 @@ def test_차례와_단위계() -> None:
 
 def test_9항이_다_있는_벌이_없으면_빠진_항을_대고_멈춘다() -> None:
     with pytest.raises(export.ExportError, match="빠진 항: xi"):
-        # 줄 수는 9 라 형식 판정은 지나간다 — 항 하나가 다른 이름(xi 대신 zeta)이다.
+        # 줄 수는 9 지만 항 하나가 다른 이름(xi 대신 zeta)이다 — 형식 목록에서도 빠진다
+        # (2026-12-22, `Need.check`).
         export.render(
             "ansys_anand", _deck(_rows(terms=[*SAC405[:-1], ("zeta", 4.0, "1")])), SI
         )
+    assert "ansys_anand" not in export.available_formats(
+        _deck(_rows(terms=[*SAC405[:-1], ("zeta", 4.0, "1")]))
+    )
+    assert "ansys_anand" in export.available_formats(_deck(_rows()))
 
 
 def test_벌이_둘이면_고르지_않는다() -> None:

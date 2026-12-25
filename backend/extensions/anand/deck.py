@@ -119,7 +119,9 @@ def anand_terms(deck: Deck) -> tuple[str, dict[str, float]]:
         Need("elastic", values=("youngs_modulus", "poisson_ratio")),
         Need("elastic", values=("density",), optional=True),
         Need("thermal", optional=True),
-        Need("model_params", rows_min=len(TERMS)),
+        # 9항이 다 든 한 벌이 있어야 「가능」 이다(2026-12-22) — 줄 수만 보던 때 크리프 벌이
+        # 9줄 넘는 카드에도 떴다.
+        Need("model_params", rows_min=len(TERMS), check=anand_terms),
     ),
 )
 def render_ansys_anand(deck: Deck) -> Rendered:
