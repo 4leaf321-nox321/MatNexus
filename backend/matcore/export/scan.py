@@ -240,9 +240,7 @@ def _widths(
     spans = _spans(line.rstrip())
     if not spans:
         return None, None, "right"
-    digits = [
-        len(raw.partition(".")[2].split("E")[0].split("e")[0]) for raw, _ in cells if raw
-    ]
+    digits = [_decimals(raw) for raw, _ in cells if raw]
     precision = max(digits) if digits else None
 
     if len(spans) == 1:
@@ -269,6 +267,20 @@ def _widths(
         if width >= MIN_FIXED_WIDTH and all(span[at] % width == 0 for span in spans):
             return width, precision, "right" if at == 1 else "left"
     return None, None, "right"
+
+
+def _decimals(raw: str) -> int:
+    """가수의 소수 자리 — 지수(`E-9` · `D+03` · Nastran 의 생략형 `-9`)는 안 센다.
+
+    실측(2026-12-18 기능 점검 F7): `7.85-9` 를 `85-9` 네 자리로 세어, 8칸 Nastran 줄에
+    `["fixed_left", 8, 4]`(`7.8500E-09`, 10자)를 제안했다. `D` 지수도 같았다.
+    """
+    mantissa = re.split(r"[eEdD]|(?<=[\d.])[-+]", raw.lstrip("+-"), maxsplit=1)[0]
+    return len(mantissa.partition(".")[2])
+
+
+#: `d.ddE+XX` 에서 소수 자리 말고 차지하는 칸 — 앞자리 · 점 · `E+XX`.
+E_OVERHEAD = 6
 
 
 def _prefix(line: str) -> str:
@@ -338,6 +350,9 @@ def scan(text: str, known: dict[str, float] | None = None) -> Scanned:
 
         cells = _cells(line)
         width, precision, align = _widths(line, cells)
+        if width is not None and precision is not None:
+            # **칸에 드는 자릿수만 제안한다** — 넘치는 형식을 주면 사람이 그대로 저장한다.
+            precision = max(0, min(precision, width - E_OVERHEAD))
         prefix = _prefix(line)
         if width is not None and not prefix.strip():
             # **고정폭에서 앞 공백은 접두 글자가 아니라 첫 칸의 패딩이다.**

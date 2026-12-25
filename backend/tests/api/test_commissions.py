@@ -547,6 +547,53 @@ class Test시험연결:
         assert db.get(TestRun, run["id"]) is not None
         assert client.get(f"/api/test-runs/{run['id']}", headers=lee).status_code == 200
 
+    def test_반려_뒤_다시_내면_붙은_시험이_풀리고_항목을_고칠_수_있다(
+        self, client: TestClient, world: dict[str, Any]
+    ) -> None:
+        """2026-12-22 기능 점검 E1 — 접수 · 연결 · 반려 뒤 다시 내면 붙은 시험이 남아 낸 사람의
+        항목 저장이 늘 422(0008)였다. 연결 풀기는 접수 뒤에만 돼 아무도 못 풀었고, 그 시험은
+        다른 의뢰에도 못 붙었다(0025). 다시 내면 풀고(시험은 남는다) 이력에 남긴다."""
+        kim, lee = world["kim"], world["lee"]
+        made = _create(client, kim, world["sample"]["id"])
+        _move(client, lee, made["id"], "accepted", "다음 주")
+        run = _run(client, lee, world["sample"]["id"])
+        linked = client.post(
+            f"/api/commissions/{made['id']}/items/{made['items'][0]['id']}/runs",
+            json={"run_id": run["id"]},
+            headers=lee,
+        )
+        assert linked.status_code == 200, linked.text
+        # 붙이면 「시험 중」 이 된다 — 반려는 보류를 거친다.
+        assert _move(client, lee, made["id"], "on_hold", "규격 확인").status_code == 200
+        assert _move(client, lee, made["id"], "rejected", "규격이 다릅니다").status_code == 200
+        # 반려만으로는 안 푼다 — 받는 쪽이 생각을 바꿔 다시 접수할 수 있다.
+        kept = client.get(f"/api/commissions/{made['id']}", headers=kim).json()
+        assert kept["progress"]["linked"] == 1
+
+        back = _move(client, kim, made["id"], "submitted", "규격을 고쳤습니다")
+        assert back.status_code == 200, back.text
+        assert back.json()["progress"]["linked"] == 0
+        assert any(
+            "1건의 연결을 풀었습니다" in (one["note"] or "") for one in back.json()["events"]
+        )
+        assert client.get(f"/api/test-runs/{run['id']}", headers=lee).status_code == 200
+
+        saved = client.patch(
+            f"/api/commissions/{made['id']}",
+            json={"items": _payload(None)["items"]},
+            headers=kim,
+        )
+        assert saved.status_code == 200, saved.text
+
+        second = _create(client, kim, world["sample"]["id"], title="둘째")
+        _move(client, lee, second["id"], "accepted", "다음 주")
+        moved = client.post(
+            f"/api/commissions/{second['id']}/items/{second['items'][0]['id']}/runs",
+            json={"run_id": run["id"]},
+            headers=lee,
+        )
+        assert moved.status_code == 200, moved.text
+
     def test_진행률은_채택된_것만_세고_지운_시험은_빠진다(
         self, client: TestClient, db: Session, world: dict[str, Any]
     ) -> None:
@@ -622,6 +669,55 @@ class Test알림:
         detail = client.get("/api/notifications", headers=lee).json()[0]
         assert detail["link"] == f"/commissions/{made['id']}"
 
+    def test_받는_부서를_바꾸면_새_부서에_알리고_담당자를_비우고_남긴다(
+        self, client: TestClient, db: Session, world: dict[str, Any]
+    ) -> None:
+        """2026-12-22 기능 점검 E2 — 접수 대기 중 받는 부서를 바꿔도 칸만 바뀌었다. 새 부서
+        관리자는 몰랐고, 옛 부서의 담당자가 남아 기한 알림이 그 사람에게만 갔고, 이력도
+        없었다."""
+        from app.jobs import handlers, queue, worker
+
+        def drain() -> None:
+            handlers.load_all()
+            while worker.run_once(session=db):
+                pass
+
+        _user(db, email="choi", name="최관리", workspace=world["other"], role="manager")
+        for user in db.query(User).all():
+            queue.enqueue(
+                db, kind="notifications.ensure_rules", payload={"user_id": str(user.id)}
+            )
+        db.commit()
+        drain()
+
+        kim, lee = world["kim"], world["lee"]
+        made = _create(client, kim, world["sample"]["id"], title="부서 바꿈")
+        assigned = client.post(
+            f"/api/commissions/{made['id']}/assignee",
+            json={"assignee_id": str(world["users"]["park"].id)},
+            headers=lee,
+        )
+        assert assigned.status_code == 200, assigned.text
+        drain()
+
+        moved = client.patch(
+            f"/api/commissions/{made['id']}",
+            json={"lab_workspace_slug": "other"},
+            headers=kim,
+        )
+        assert moved.status_code == 200, moved.text
+        detail = moved.json()
+        assert detail["assignee"] is None
+        assert any(
+            "받는 부서를 바꿨습니다: 신뢰성그룹 → 다른팀" in (one["note"] or "")
+            for one in detail["events"]
+        ), detail["events"]
+        drain()
+        assert any(
+            "새 측정 의뢰" in one and "부서 바꿈" in one
+            for one in self._inbox(client, _login(client, "choi"))
+        )
+
 
 class Test기한:
     """**기한은 지나고 나서야 문제가 되는 값이다.**
@@ -678,6 +774,44 @@ class Test기한:
         # 낸 사람과 받는 부서 **멤버**에게는 안 간다 — 할 수 있는 일이 다르다.
         assert not [one for one in self._inbox(client, kim) if "남음" in one["title"]]
         assert self._inbox(client, park) == []
+
+    def test_담당자가_자리에_없으면_받는_부서_관리자에게_간다(
+        self, client: TestClient, db: Session, world: dict[str, Any]
+    ) -> None:
+        """2026-12-22 기능 점검 E3 — 담당자가 정지 · 삭제 · 부서 이탈해도 그 사람에게만 보내,
+        기한 알림이 아무에게도 안 닿았다."""
+        self._rules(db)
+        kim, lee, park = world["kim"], world["lee"], world["park"]
+        made = _create(client, kim, world["sample"]["id"], title="담당자", due_on="2026-10-15")
+        assigned = client.post(
+            f"/api/commissions/{made['id']}/assignee",
+            json={"assignee_id": str(world["users"]["park"].id)},
+            headers=lee,
+        )
+        assert assigned.status_code == 200, assigned.text
+
+        assert self._run(db, date(2026, 10, 12)) == 1
+        assert len(self._inbox(client, park)) == 1
+        assert self._inbox(client, lee) == []
+
+        # 정지 — 담당자가 있어도 없는 것과 같다.
+        user = db.get(User, world["users"]["park"].id)
+        assert user is not None
+        user.status = "suspended"
+        db.commit()
+        assert self._run(db, date(2026, 10, 13)) == 1
+        assert len(self._inbox(client, lee)) == 1
+
+        # 되살렸지만 받는 부서를 떠났다 — 그래도 관리자에게.
+        user.status = "active"
+        db.query(WorkspaceMember).filter(
+            WorkspaceMember.user_id == user.id,
+            WorkspaceMember.workspace_id == world["lab"].id,
+        ).delete()
+        db.commit()
+        assert self._run(db, date(2026, 10, 14)) == 1
+        assert len(self._inbox(client, lee)) == 2
+        assert len(self._inbox(client, park)) == 1
 
     def test_아직_멀면_아무_말도_안_한다(
         self, client: TestClient, db: Session, world: dict[str, Any]

@@ -36945,7 +36945,17 @@
         "properties": {
           "conditions": {
             "additionalProperties": {
-              "type": "number"
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "string"
+                }
+              ]
             },
             "default": {},
             "title": "Conditions",

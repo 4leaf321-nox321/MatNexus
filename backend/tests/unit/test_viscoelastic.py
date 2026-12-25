@@ -190,6 +190,39 @@ class Test마스터커브:
         assert curve.loss_pa is not None
         assert len(curve.loss_pa) == len(curve.storage_pa)
 
+    def test_손실의_0_이하_점은_빼고_센다(self) -> None:
+        """**로그로 겹치므로 0 이하 점은 NaN 이 됐다**(2026-12-22, 기능 점검 F5). 그 NaN 이
+        마스터커브에 남아 Prony 에서 500 이었다. 손실이 작은 구간의 위상 오차로 흔히 찍힌다."""
+        noisy = []
+        for index, sweep in enumerate(SWEEPS):
+            assert sweep.loss_pa is not None
+            loss = sweep.loss_pa.copy()
+            if index in (1, 4):
+                loss[3] = -1.0e3
+            noisy.append(
+                Sweep(sweep.temperature_k, sweep.frequency_hz, sweep.storage_pa, loss)
+            )
+        curve = master_curve(noisy, reference_temperature_k=REFERENCE_K)
+        assert curve.loss_pa is not None
+        assert np.all(np.isfinite(curve.loss_pa)) and np.all(curve.loss_pa > 0)
+        assert any("0 이하 · 빈 점 2개" in note for note in curve.notes)
+
+    def test_빼고_나서_못_겹치면_손실_없이_낸다(self) -> None:
+        """한 온도의 손실이 전부 0 이하면 겹칠 수 없다 — 저장은 내고 손실은 비우며 말한다."""
+        broken = [
+            Sweep(
+                sweep.temperature_k,
+                sweep.frequency_hz,
+                sweep.storage_pa,
+                -np.ones_like(sweep.storage_pa) if index == 2 else sweep.loss_pa,
+            )
+            for index, sweep in enumerate(SWEEPS)
+        ]
+        curve = master_curve(broken, reference_temperature_k=REFERENCE_K)
+        assert curve.loss_pa is None
+        assert np.all(np.isfinite(curve.storage_pa))
+        assert any("손실 탄성률은 겹치지 않았습니다" in note for note in curve.notes)
+
     def test_계수와_근거를_남긴다(self) -> None:
         curve = master_curve(SWEEPS, reference_temperature_k=REFERENCE_K)
         assert curve.parameters["c1"] == pytest.approx(C1_TRUE, rel=0.05)

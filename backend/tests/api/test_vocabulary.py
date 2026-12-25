@@ -896,6 +896,60 @@ class Test강종:
         ]
         assert all(name.startswith("GRADEB") for name in names), names
 
+    def test_강종을_병합해도_재료와_아래_이름이_따라온다(
+        self, client: TestClient, admin_headers: dict[str, str]
+    ) -> None:
+        """**표기 고치기는 이름 훅을 부르는데 병합은 안 불렀다**(2026-12-22, 기능 점검 C3).
+        재료 · 하위 이름이 옛 Grade 표기로 남았다가, 다음의 무관한 저장(메모)이 이름을 바꾸거나
+        409."""
+        material = client.post(
+            "/api/materials",
+            json={
+                "family": "Metal",
+                "category": "Steel",
+                "grade": "MERGEA",
+                "details": "T",
+                "spec_thickness": 1.0,
+            },
+            headers=admin_headers,
+        ).json()
+        sample = client.post(
+            f"/api/materials/{material['id']}/samples", json={}, headers=admin_headers
+        ).json()
+        client.post(
+            "/api/materials",
+            json={
+                "family": "Metal",
+                "category": "Steel",
+                "grade": "MERGEB",
+                "details": "U",
+                "spec_thickness": 1.0,
+            },
+            headers=admin_headers,
+        )
+
+        def term(value: str) -> dict[str, Any]:
+            found: dict[str, Any] = client.get(
+                "/api/vocabularies/grade/terms", params={"q": value}, headers=admin_headers
+            ).json()["items"][0]
+            return found
+
+        merged = client.post(
+            f"/api/vocabularies/grade/terms/{term('MERGEA')['id']}/merge",
+            json={"into_id": term("MERGEB")["id"]},
+            headers=admin_headers,
+        )
+        assert merged.status_code == 200, merged.text
+
+        got = client.get(f"/api/materials/{material['id']}", headers=admin_headers).json()
+        assert got["grade"] == "MERGEB"
+        assert got["record_name"].startswith("MERGEB"), got["record_name"]
+        under = client.get(
+            f"/api/materials/{material['id']}/samples", headers=admin_headers
+        ).json()
+        assert under[0]["id"] == sample["id"]
+        assert under[0]["record_name"].startswith("MERGEB"), under[0]["record_name"]
+
     def test_같은_표기는_한_강종으로_모인다(
         self, client: TestClient, admin_headers: dict[str, str]
     ) -> None:

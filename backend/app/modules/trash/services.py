@@ -79,7 +79,7 @@ from app.modules.processing.models import ProcessingRecipe, ProcessingResult
 from app.modules.statistics.models import EnsembleResult
 from app.modules.tests.models import Curve, FormatProfile, TestRun, TestSummary, TestType
 from app.modules.vocabulary import services as vocabulary_services
-from app.shared import audit, filestore, permissions
+from app.shared import audit, dependents, filestore, permissions
 from app.shared.errors import AppError, Conflict, Forbidden, NotFound
 
 #: 재료 계층과 시험. **아래로 딸린 것이 있다** — 재료를 되살리면 그 아래 시료·
@@ -670,6 +670,8 @@ def _purge_row(
     """`purge` 의 알맹이. **지운 나무를 함께 돌려준다** — 여럿을 한꺼번에 지울 때
     「이미 이 나무에 딸려 사라진 것」 을 알아야 같은 행을 두 번 지우지 않는다."""
     item_id = row.id
+    if kind == "test_type":
+        _release_test_type(db, row)
     tree = _tree(db, kind, row)
     # **측정 의뢰가 가리키는 시료는 못 지운다**(2026-10-04). `commissions.sample_id` 는
     # RESTRICT 라 지우는 순간 500 이었다. 의뢰는 부서 사이의 기록이라 시료가 사라져도
@@ -819,6 +821,43 @@ class PurgedMany:
         return ", ".join(parts) if parts else "없음"
 
 
+#: 여럿을 영구 삭제하는 순서 — 계층 위부터, 다만 **시험 정의는 맨 뒤**(2026-12-22, 기능 점검
+#: D1). 형식 · 레시피가 정의를 가리켜서, 함께 골랐을 때 정의를 먼저 지우면 아직 남은 형식에
+#: 막혔다(그때는 FK 로 500).
+_PURGE_ORDER = (*(one for one in KINDS if one != "test_type"), "test_type")
+
+
+def _release_test_type(db: Session, row: TestType) -> None:
+    """시험 정의를 영구 삭제하기 전 — 끊을 것은 끊고, 남은 것은 **무엇이 몇 개인지 말하고**
+    막는다.
+
+    기능 점검 D1(2026-12-22): 지울 때(소프트)는 시험 수만 보고 영구 삭제는 아무것도 안 봐서,
+    형식 · 레시피 · 카드 · 대표 곡선 · 의뢰 항목이 정의를 가리키면 FK 로 500 이었다. 무엇이
+    가리키는지는 의존성 레지스트리가 센다 — 손으로 적은 목록은 새 표를 못 따라간다.
+
+    - **수집함 항목은 끊는다** — 감지한 종류일 뿐이라(nullable) 붙일 때 종류를 다시 고른다.
+    - **나머지는 막는다** — 형식 · 레시피는 사람이 만든 정의라 말없이 사라지면 안 되고, 카드 ·
+      대표 곡선은 고치지 않는 기록이며, 의뢰 항목은 부서 사이의 기록이다(RESTRICT). 휴지통에
+      있는 형식 · 레시피는 함께 골라 지우면 된다 — `purge_many` 가 정의를 맨 뒤에 지운다.
+
+    **세기 전에 밀어낸다** — 세션이 `autoflush=False` 라 앞서 지운 형식이 아직 남아 보인다.
+    """
+    db.flush()
+    db.execute(
+        update(PipelineInboxItem)
+        .where(PipelineInboxItem.test_type_id == row.id)
+        .values(test_type_id=None)
+    )
+    stuck = dependents.blocking(dependents.references_to(db, table="test_types", pk=row.id))
+    if stuck:
+        raise Conflict(
+            "MNX-TRASH-0008",
+            f"이 시험 정의를 가리키는 것이 있어 영구 삭제할 수 없습니다 — "
+            f"{dependents.describe(stuck)}. 그것을 먼저 지우세요. 휴지통에 있는 형식 · "
+            f"레시피는 함께 골라 영구 삭제하면 됩니다.",
+        )
+
+
 def purge_many(
     db: Session, targets: Sequence[tuple[str, uuid.UUID]], *, actor: User
 ) -> PurgedMany:
@@ -839,7 +878,7 @@ def purge_many(
     """
     # **계층 위부터.** 부모를 먼저 지우면 함께 고른 아래는 자연히 사라진다.
     # 아래부터 지우면 부모를 지울 때 이미 없는 행을 또 지우려 든다.
-    order = {kind: n for n, kind in enumerate(KINDS)}
+    order = {kind: n for n, kind in enumerate(_PURGE_ORDER)}
     ordered = sorted(dict.fromkeys(targets), key=lambda one: order.get(one[0], len(order)))
 
     gone: set[tuple[str, uuid.UUID]] = set()

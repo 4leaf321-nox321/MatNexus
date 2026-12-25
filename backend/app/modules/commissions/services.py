@@ -459,6 +459,55 @@ def auto_start(db: Session, item: Commission, *, actor: User) -> None:
         move(db, item, actor=actor, target="in_progress", note="시험이 붙어 저절로 옮김")
 
 
+def change_lab(db: Session, item: Commission, lab: Workspace, *, actor: User) -> None:
+    """받는 부서를 바꾼다 — 담당자를 비우고, 이력에 남기고, 낸 건이면 새 부서에 알린다
+    (2026-12-22, 기능 점검 E2).
+
+    전에는 칸만 바뀌어 옛 부서의 담당자가 남았고(기한 알림이 그 사람에게만 갔다), 새 부서
+    관리자는 의뢰가 온 줄 몰랐고, 이력에는 아무것도 없었다.
+    """
+    if lab.id == item.lab_workspace_id:
+        return
+    before = db.get(Workspace, item.lab_workspace_id)
+    item.lab_workspace_id = lab.id
+    item.assignee_id = None
+    move(
+        db,
+        item,
+        actor=actor,
+        target=None,
+        note=f"받는 부서를 바꿨습니다: {before.name if before else '알 수 없음'} → {lab.name}",
+    )
+    if item.status == "submitted":
+        notify_submitted(db, item, actor)
+
+
+def release_runs(db: Session, item: Commission, *, actor: User) -> int:
+    """반려 뒤 다시 낸 건의 시험 연결을 푼다 — 시험은 남는다(2026-12-22, 기능 점검 E1).
+
+    다시 내면 접수부터 다시다. 낸 사람은 항목을 고칠 수 있는데(작성 중 · 접수 대기), 반려 전에
+    붙은 시험이 남아 항목 저장이 늘 거절됐고(MNX-COMMISSIONS-0008), 연결 풀기는 접수 뒤에만
+    돼서 낸 사람은 못 풀었다. 그 시험은 다른 의뢰에도 못 붙었다(0025). 받는 쪽이 다시
+    접수하면 새로 붙인다 — 무엇을 풀었는지 이력에 남긴다.
+    """
+    rows = db.scalars(select(CommissionItem.id).where(CommissionItem.commission_id == item.id))
+    runs = [run for found in linked_runs(db, list(rows)).values() for run in found]
+    if not runs:
+        return 0
+    for run in runs:
+        run.commission_item_id = None
+    names = ", ".join(run.record_name for run in runs[:10]) + (" …" if len(runs) > 10 else "")
+    move(
+        db,
+        item,
+        actor=actor,
+        target=None,
+        note=f"반려 전에 붙은 시험 {len(runs)}건의 연결을 풀었습니다 — 다시 접수하면 새로 "
+        f"붙입니다(시험은 남습니다): {names}",
+    )
+    return len(runs)
+
+
 # --- 알림 -------------------------------------------------------------------------------
 
 
@@ -478,7 +527,9 @@ def notify_submitted(db: Session, item: Commission, actor: User) -> None:
             kind=kinds.NOTIFY_DELIVER,
             payload={
                 "event_kind": "commission.submitted",
-                "key": f"commission:{item.id}:submitted:{item.status_at.isoformat()}",
+                # 받는 부서가 바뀌면 새 부서에 다시 — 키에 부서를 넣는다(E2).
+                "key": f"commission:{item.id}:submitted:{item.lab_workspace_id}:"
+                f"{item.status_at.isoformat()}",
                 "title": f"새 측정 의뢰 #{item.seq}: {item.title}",
                 "body": f"{actor.display_name} 님이 냈습니다.",
                 "link": f"/commissions/{item.id}",

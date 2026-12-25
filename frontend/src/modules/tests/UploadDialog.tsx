@@ -16,6 +16,7 @@ import { SpecimenPicker } from '@/modules/materials/SpecimenPicker'
 import { LENGTH_UNIT, materialsApi } from '@/modules/materials/api'
 import type { Specimen } from '@/modules/materials/api'
 import { testsApi } from '@/modules/tests/api'
+import { ConditionValueInput } from '@/modules/tests/ConditionValueInput'
 import { CurveOriginSelect } from '@/modules/tests/CurveOriginSelect'
 import { FormatSelect, formatChoices } from '@/modules/tests/FormatSelect'
 import { VocabularyField } from '@/modules/vocabulary/VocabularyField'
@@ -322,16 +323,12 @@ export function UploadDialog({
                     {field.si_unit && ` (${display(field.si_unit, field.dimension).unit})`}
                     {field.is_required && <span className="text-destructive"> *</span>}
                   </Label>
-                  <Input
+                  <ConditionValueInput
                     id={field.key}
-                    type={field.value_type === 'number' ? 'number' : 'text'}
-                    step="any"
+                    field={field}
                     value={conditions[field.key] ?? ''}
-                    onChange={(event) =>
-                      setConditions((current) => ({
-                        ...current,
-                        [field.key]: event.target.value,
-                      }))
+                    onChange={(value) =>
+                      setConditions((current) => ({ ...current, [field.key]: value }))
                     }
                   />
                 </div>

@@ -19,7 +19,7 @@
 
 from __future__ import annotations
 
-from matcore.export import scan
+from matcore.export import scan, template
 
 ABAQUS = """*MATERIAL, NAME=STEEL
 *ELASTIC
@@ -125,6 +125,21 @@ class TestNastran:
     def test_왼쪽_맞춤_8칸을_잰다(self) -> None:
         # `MAT1` 이 첫 칸을 차지한다 — 줄 길이를 칸 수로 나누는 방식으로는 못 잰다.
         assert _only(NASTRAN).width == 8
+
+    def test_제안한_형식이_칸에_든다(self) -> None:
+        """2026-12-22 기능 점검 F7 — `7.85-9` 의 소수 자리를 `85-9` 넷으로 세어 8칸 줄에
+        `["fixed_left", 8, 4]`(`7.8500E-09`, 10자)를 제안했다. 저장하면 칸이 밀린 덱이
+        나왔다."""
+        line = _only(NASTRAN)
+        assert line.precision == 2
+        fields = scan.as_definition(scan.scan(NASTRAN))["lines"][1]["fields"]
+        assert {tuple(one["format"]) for one in fields} == {("fixed_left", 8, 2)}
+        assert template.FORMATS["fixed_left"](7.85e-9, [8, 2]) == "7.85E-09"
+        # 자릿수가 많아도 칸에 드는 만큼만 — 8칸에 E 형식은 소수 둘이 끝이다.
+        wide = _only("MAT1    1       2.1e+05 .333333 7.85-9\n")
+        assert wide.width == 8 and wide.precision == 2
+        # `D` 지수도 가수만 센다.
+        assert scan._decimals("1.25D+03") == 2 and scan._decimals("-.5-3") == 1
 
     def test_키워드를_접두로_담는다(self) -> None:
         """**못 담으면 이 솔버는 아예 정의로 못 붙인다.** 공백까지 그대로 둔다 —

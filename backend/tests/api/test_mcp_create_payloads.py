@@ -162,6 +162,7 @@ _HELPERS = (
     "_resolve_run",
     "_same_frequency",
     "_temperature_field",
+    "_test_type_conflicts",
 )
 #: 함께 읽는 상수 — 인자 기본값이 정의할 때 읽힌다(`units=DEFAULT_DECK_UNITS`).
 _CONSTANTS = ("DEFAULT_DECK_UNITS", "MAX_LIMIT", "_MM_FLOOR", "_MM_FLOOR_DEFAULT")
@@ -539,3 +540,41 @@ def test_DMA_온도별_카드_미리보기는_평균한_결과를_서버에서_�
     assert seen["average_preview"]["rows"] == 2
     assert seen["average_preview"]["cautions"] == ["잰 온도 사이의 줄은 보간한 값입니다."]
     assert not [one for one in given.calls if one["path"] == "/fitting/cards/dma-temperature"]
+
+
+class _NoTypes(_Backend):
+    """시험법 목록은 비었고(새로 만든다), 만들기는 만든 것을 돌려준다."""
+
+    async def get(self, ctx: object, path: str, params: dict[str, Any] | None = None) -> Any:
+        self._record("GET", path, None, params)
+        return []
+
+
+def test_시험법을_새로_만들_때_부서는_준_때만_싣는다() -> None:
+    """2026-12-22 기능 점검 M1 — 늘 `owner_workspace_slug=None` 을 실어 서버가 「부서 없이」
+    로 읽었다. 일반 사용자는 403, 관리자는 부서 없는 시험법이 조용히 생겼다(화면은 소속 부서).
+    """
+    make: dict[str, Any] = {
+        "key": "peel_x",
+        "label": "박리 X",
+        "abbr": "PLX",
+        "channels": [
+            {"key": "force", "label": "하중", "dimension": "force", "si_unit": "N"},
+        ],
+        "dry_run": False,
+    }
+    plain = _NoTypes({})
+    _tool("save_test_type", plain)(**make)
+    assert "owner_workspace_slug" not in plain.sent("/test-types")["body"]
+
+    named = _NoTypes({})
+    _tool("save_test_type", named)(**make, owner_workspace_slug="lab-a")
+    assert named.sent("/test-types")["body"]["owner_workspace_slug"] == "lab-a"
+
+    nowhere = _NoTypes({})
+    _tool("save_test_type", nowhere)(**make, owner_workspace_slug="")
+    body = nowhere.sent("/test-types")["body"]
+    assert "owner_workspace_slug" in body and body["owner_workspace_slug"] is None
+
+    preview = _tool("save_test_type", _NoTypes({}))(**{**make, "dry_run": True})
+    assert preview["owner_workspace"] == "내 소속 부서"

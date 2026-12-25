@@ -76,6 +76,13 @@ def test_없는_이름은_이름을_댄다() -> None:
     assert caught.value.name == "a"
 
 
+def test_함수가_넘치면_식의_오류로_멈춘다() -> None:
+    """`exp(1000)` 이 OverflowError 로 500 이었다(2026-12-22, 기능 점검 F6) — `**` · `/` 는
+    이미 받았고 함수만 빠져 있었다."""
+    with pytest.raises(expr.BadExpression, match="exp"):
+        expr.evaluate("exp(a)", {"a": 1000.0}.get)
+
+
 def _deck() -> export.Deck:
     return export.Deck(
         name="X",

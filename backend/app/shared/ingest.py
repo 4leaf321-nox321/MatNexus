@@ -114,6 +114,10 @@ def detect(
 
     `.csv` 는 어느 장비나 쓰지만 헤더의 열 이름은 그 장비의 것이다.
 
+    **지운 형식 · 지운 종류는 고르지 않는다**(2026-12-22, 기능 점검 D2). 소프트 삭제는
+    `deleted_at` 만 찍고 `is_active` 는 참으로 남아서, 지운 형식이 시험에 고정돼 「읽을 방법이
+    없습니다 … 종류가 잘못」 이라는 엉뚱한 안내로 실패하거나 지운 종류로 시험이 생겼다.
+
     `preferred_type_key`(커넥터의 `test_type` 힌트, 2026-09-20)는 **순서만** 바꾼다 — 그
     종류의 프로파일을 먼저 대 본다. 같은 파일 형식으로 인장·압축을 다 내는 장비는 지문이
     둘 다 맞는데, 그때 폴더 이름(`\\tensile\\`)이 더 확실하다. 지문이 안 맞는 프로파일을
@@ -126,6 +130,7 @@ def detect(
             select(FormatProfile)
             .where(
                 FormatProfile.is_active.is_(True),
+                FormatProfile.deleted_at.is_(None),
                 or_(
                     FormatProfile.owner_workspace_id.is_(None),
                     FormatProfile.owner_workspace_id == workspace_id,
@@ -160,7 +165,7 @@ def detect(
             ):
                 continue
             test_type = db.get(TestType, candidate.test_type_id)
-            if test_type is None or not test_type.is_active:
+            if test_type is None or not test_type.is_active or test_type.deleted_at:
                 continue
             return Detected(
                 test_type, candidate, f"'{candidate.label}' 프로파일의 지문이 맞습니다."
@@ -171,7 +176,7 @@ def detect(
             test_type
             for test_type in db.scalars(
                 select(TestType)
-                .where(TestType.is_active.is_(True))
+                .where(TestType.is_active.is_(True), TestType.deleted_at.is_(None))
                 .order_by(TestType.sort_order, TestType.label)
             )
             if suffix in _extensions(test_type.parser_key)

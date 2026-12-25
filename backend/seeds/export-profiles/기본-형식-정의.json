@@ -921,17 +921,18 @@
             "text": "/HEAT/MAT/{id}/1"
           },
           {
+            "text": "# T0(초기 온도)은 비웠습니다 — 솔버 기본값 300 K. 해석을 시작할 온도는"
+          },
+          {
+            "text": "# 모델마다 여기나 /INITEMP 로 정하세요."
+          },
+          {
             "text": "#                 T0               RHOCP                  AS                  BS"
           },
           {
             "fields": [
               {
-                "expr": "(first(cond, temperature) if count(cond) > 0 else (thermal.reference_temperature if has(thermal.reference_temperature) else 0))",
-                "format": [
-                  "fixed",
-                  20,
-                  9
-                ]
+                "const": "                    "
               },
               {
                 "expr": "elastic.density * (first(heat, specific_heat) if count(heat) > 0 else thermal.specific_heat)",
@@ -9861,7 +9862,22 @@
         "needs": [
           {
             "block": "hyperelastic",
-            "rows_min": 1
+            "rows_min": 1,
+            "any_of": {
+              "model": [
+                "neo_hookean",
+                "mooney_rivlin",
+                "yeoh",
+                "polynomial_2"
+              ],
+              "family": [
+                "neo_hookean",
+                "mooney_rivlin",
+                "yeoh",
+                "polynomial_2"
+              ]
+            },
+            "why": "Neo-Hookean · Mooney-Rivlin · Yeoh · 2차 다항식으로 맞춘 카드에서만 냅니다 — MSC 의 MATHP 는 다항식이라 Ogden 을 못 받습니다. OptiStruct · Abaqus · ANSYS · LS-DYNA · Radioss 형식을 쓰세요."
           },
           {
             "block": "elastic",
@@ -10992,7 +11008,20 @@
         "needs": [
           {
             "block": "hyperelastic",
-            "rows_min": 1
+            "rows_min": 1,
+            "any_of": {
+              "model": [
+                "neo_hookean",
+                "mooney_rivlin",
+                "ogden_1"
+              ],
+              "family": [
+                "neo_hookean",
+                "mooney_rivlin",
+                "ogden_1"
+              ]
+            },
+            "why": "Neo-Hookean · Mooney-Rivlin · Ogden 으로 맞춘 카드에서만 냅니다 — Yeoh · 2차 다항식은 LAW42(Ogden 꼴)로 옮기면 다른 재료가 됩니다. Abaqus · ANSYS · LS-DYNA · OptiStruct 형식을 쓰세요."
           },
           {
             "block": "elastic",

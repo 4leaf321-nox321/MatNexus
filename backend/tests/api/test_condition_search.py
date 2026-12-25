@@ -28,6 +28,7 @@ from app.modules.processing.models import ProcessingResult
 from app.modules.tests.definitions import ensure_builtin_test_types
 from app.modules.tests.models import TestConditionField, TestRun, TestType
 from app.modules.workspaces.models import Workspace
+from app.shared import property_search
 
 KEY = "mechanical.yield_strength"
 
@@ -422,6 +423,38 @@ class Test등급:
             headers=admin_headers,
         )
         assert bad.status_code == 422
+
+
+class Test줄_상한:
+    """**줄 상한에서 먼저 잘렸으면 「잘렸다」 고 한다**(기능 점검 C4, 2026-12-22).
+
+    잰 값은 시편 줄을 `MAX_ROWS` 에서 자른 뒤 재료별로 묶는다. 전에는 「잘렸다」 를 묶은 수
+    (재료 몇 개)가 `limit` 에 닿았는지로만 봐서, 줄이 잘려 재료의 평균 · 표본 수가 틀려도
+    `truncated=false` — 「다 봤다」 고 했다.
+    """
+
+    def test_잰_값이_줄_상한에서_잘리면_잘렸다고_한다(
+        self,
+        client: TestClient,
+        db: Session,
+        admin_headers: dict[str, str],
+        workspace: Workspace,
+        yield_def: CatalogDefinition,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _measured(
+            db, workspace, name="MANY", temperature_k=296.15, values=[300e6, 310e6, 320e6]
+        )
+        monkeypatch.setattr(property_search, "MAX_ROWS", 2)
+        body = _search(client, admin_headers, origins="measured")
+        # 재료는 하나라 `limit` 에는 한참 못 미친다 — 그래도 시편 셋 중 하나를 못 봤다.
+        assert body["total"] == 1
+        assert body["truncated"] is True
+
+        monkeypatch.setattr(property_search, "MAX_ROWS", 3)
+        body = _search(client, admin_headers, origins="measured")
+        assert body["truncated"] is False
+        assert body["hits"][0]["count"] == 3
 
 
 class Test근처:

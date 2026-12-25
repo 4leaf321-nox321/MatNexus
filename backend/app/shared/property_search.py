@@ -107,6 +107,19 @@ class ConditionFilter:
         return standard_conditions.STANDARD[self.key]
 
 
+@dataclass(frozen=True)
+class Found:
+    """한 세계에서 찾은 값과 **줄 상한(`MAX_ROWS`)에 닿았는지**(2026-12-22, 기능 점검 C4).
+
+    잰 값 · 묶음 결과 · 선언 값은 줄을 `MAX_ROWS` 에서 먼저 자르고 재료별로 묶는다. 묶은 수가
+    `limit` 보다 적어도 줄이 잘렸으면 더 있을 수 있다 — 전에는 그것을 몰라 `truncated=false`
+    로 「다 봤다」 고 했다. 출처(잰 값 · 넣은 값) · 등급 거르기도 상한 뒤라 같은 말이 필요하다.
+    """
+
+    hits: list[Hit]
+    cut: bool
+
+
 def condition_bounds(
     *,
     key: str,
@@ -561,7 +574,7 @@ def measured_hits(
     min_tier: int | None = None,
     center: float | None = None,
     worlds: frozenset[str] = RESULT_WORLDS,
-) -> list[Hit]:
+) -> Found:
     """**시험으로 잰 값**에서 찾는다 — 채택된 처리 결과의 스칼라.
 
     셋 중 제일 믿을 만한 값인데 전에는 이것만 빠져 있었다(2026-09-12). 어느 스칼라가
@@ -575,7 +588,7 @@ def measured_hits(
     `modulus_origin` 이다. `worlds` 로 둘 중 무엇을 낼지 고른다.
     """
     if not scalar_keys or not worlds & RESULT_WORLDS:
-        return []
+        return Found([], False)
     element = func.jsonb_array_elements(ProcessingResult.scalars).table_valued("value")
     scalar_key = cast(element.c.value, JSONB)["key"].astext
     scalar_value = cast(cast(element.c.value, JSONB)["value"].astext, Float)
@@ -610,7 +623,8 @@ def measured_hits(
                 else (scalar_value,)
             )
         )
-        .limit(MAX_ROWS)
+        # 하나 더 읽어 잘렸는지 안다(`Found.cut`).
+        .limit(MAX_ROWS + 1)
     )
     if visible is not None:
         query = query.where(Material.id.in_(visible))
@@ -634,7 +648,9 @@ def measured_hits(
     # 사람이 넣은 값은 세계 · 출처까지 갈라 묶는다 — 잰 값과 한 평균에 섞이지 않게.
     bucket: dict[tuple[uuid.UUID, str, str, str], list[tuple[float, str]]] = {}
     names: dict[uuid.UUID, str] = {}
-    for material_id, name, run_name, key, value, stages, steps in db.execute(query).all():
+    rows = db.execute(query).all()
+    cut = len(rows) > MAX_ROWS
+    for material_id, name, run_name, key, value, stages, steps in rows[:MAX_ROWS]:
         names[material_id] = name
         origin: str = (
             modulus_origin.of_steps(steps) if key == modulus_origin.SCALAR else "measured"
@@ -682,7 +698,7 @@ def measured_hits(
             )
         )
     made.sort(key=rank(center))
-    return made[:limit]
+    return Found(made[:limit], cut)
 
 
 def without_declared_copies(hits: list[Hit]) -> list[Hit]:
@@ -735,7 +751,7 @@ def group_hits(
     condition: ConditionFilter | None = None,
     min_tier: int | None = None,
     center: float | None = None,
-) -> list[Hit]:
+) -> Found:
     """**묶음 결과**(여러 시험을 묶어 맞춘 값)에서 찾는다 — Cowper-Symonds · Basquin 등.
 
     잰 값의 한 갈래다(`world="measured"`). 전에는 처리 결과만 읽어, 묶음이 낸 값은 문헌 키를
@@ -743,7 +759,7 @@ def group_hits(
     한 건의 조건이 없고, 지어 붙이면 걸러지지 않은 값이 걸러진 척한다.
     """
     if not scalar_keys or condition is not None:
-        return []
+        return Found([], False)
     query = (
         select(GroupResult, Material.record_name)
         .join(Material, Material.id == GroupResult.material_id)
@@ -752,12 +768,15 @@ def group_hits(
             Material.deleted_at.is_(None),
             _group_value_in(scalar_keys, low, high),
         )
-        .limit(MAX_ROWS)
+        # 순서를 정해 둔다 — 없으면 상한에서 어느 것이 잘릴지 그때그때 다르다(C5).
+        .order_by(Material.record_name, GroupResult.id)
+        .limit(MAX_ROWS + 1)
     )
     if visible is not None:
         query = query.where(Material.id.in_(visible))
     made: list[Hit] = []
-    for group, name in db.execute(query).all():
+    rows = db.execute(query).all()
+    for group, name in rows[:MAX_ROWS]:
         try:
             plugin = registry.get(group.plugin_id)
         except KeyError:  # 등록이 사라진 확장의 옛 결과
@@ -787,7 +806,7 @@ def group_hits(
                 )
             )
     made.sort(key=rank(center))
-    return made[:limit]
+    return Found(made[:limit], len(rows) > MAX_ROWS)
 
 
 def _maker_of(scalar_key: str, stages: list[dict[str, Any]] | None) -> registry.Plugin | None:
@@ -901,7 +920,7 @@ def internal_hits(
     condition: ConditionFilter | None = None,
     min_tier: int | None = None,
     center: float | None = None,
-) -> list[Hit]:
+) -> Found:
     """사내 재료의 선언 물성에서 찾는다.
 
     선언 물성은 JSONB 라 SQL 로 파고든다 — `declared_properties` 의 각 항목이
@@ -915,7 +934,7 @@ def internal_hits(
     ):
         # 점이 안 드는 조건(변형률속도 · 압력 …)을 물었다 — 선언값은 그 조건에서 잰 것이
         # 아니라 안 걸린다. 없는 것을 있는 척하지 않는다.
-        return []
+        return Found([], False)
     wanted = cast([{"item": item}], JSONB)
     # **재료와 시료 둘 다 본다.** 문헌·규격값은 재료에, 밀시트값(경도·강도)은 시료에
     # 붙는다(ADR 0016) — 재료만 보면 시료 층 항목은 영영 안 잡힌다.
@@ -957,10 +976,16 @@ def internal_hits(
     if visible is not None:
         query = query.where(Material.id.in_(visible))
         sample_query = sample_query.where(Material.id.in_(visible))
-    rows = [
-        *db.execute(query.limit(MAX_ROWS)).all(),
-        *db.execute(sample_query.limit(MAX_ROWS)).all(),
-    ]
+    # **순서를 정하고 하나 더 읽는다**(2026-12-22, 기능 점검 C5). 순서 없이 자르면 상한에서
+    # 어느 재료가 빠질지 그때그때 달랐고, 잘렸는지도 몰랐다.
+    of_materials = db.execute(
+        query.order_by(Material.record_name, Material.id).limit(MAX_ROWS + 1)
+    ).all()
+    of_samples = db.execute(
+        sample_query.order_by(Material.record_name, Sample.id).limit(MAX_ROWS + 1)
+    ).all()
+    cut = len(of_materials) > MAX_ROWS or len(of_samples) > MAX_ROWS
+    rows = [*of_materials[:MAX_ROWS], *of_samples[:MAX_ROWS]]
 
     made: list[Hit] = []
     for material_id, name, declared, lot_no in rows:
@@ -1009,7 +1034,7 @@ def internal_hits(
                     )
                     break
     made.sort(key=rank(center))
-    return made[:limit]
+    return Found(made[:limit], cut)
 
 
 def si_unit_of(db: Session, property_key: str) -> str:

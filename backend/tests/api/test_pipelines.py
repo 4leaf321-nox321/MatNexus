@@ -16,7 +16,7 @@ import hashlib
 import json
 import uuid
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
@@ -1175,3 +1175,99 @@ class Test영구_삭제:
         assert gone.status_code == 200, gone.text
         db.expire_all()
         assert db.get(PipelineInboxItem, uuid.UUID(received["id"])) is None
+
+
+class Test지운_것과_다른_종류:
+    """기능 점검(2026-12-18)의 D2 · D10 · A6 — 커넥터가 고르는 형식과 싣는 조건."""
+
+    TYPE: ClassVar[dict[str, Any]] = {
+        "key": "detect_probe",
+        "label": "감지 확인",
+        "abbr": "DP",
+        "parser_key": None,
+        "channels": [
+            {"key": "strain", "label": "변형률", "dimension": "strain", "si_unit": "1"},
+        ],
+        "conditions": [],
+    }
+    #: 열이 하나면 구분자를 못 찾아 표로 안 읽힌다.
+    DATA = b"Time,ProbeStrain\n0,0.1\n1,0.2\n2,0.3\n"
+
+    def _format(self, client: TestClient, headers: dict[str, str], key: str) -> dict[str, Any]:
+        made = client.post(
+            "/api/formats",
+            json={
+                "key": key,
+                "label": f"감지 확인 {key}",
+                "test_type_key": self.TYPE["key"],
+                "definition": {
+                    "match": {"extensions": [".csv"], "header_any": ["ProbeStrain"]},
+                    "columns": {"ProbeStrain": {"channel": "strain"}},
+                },
+                "priority": 10,
+                "owner_workspace_slug": None,
+            },
+            headers=headers,
+        )
+        assert made.status_code == 201, made.text
+        body: dict[str, Any] = made.json()
+        return body
+
+    def test_지운_형식과_지운_종류는_감지하지_않는다(
+        self, client: TestClient, db: Session, admin_headers: dict[str, str], workspace: Any
+    ) -> None:
+        """**소프트 삭제는 `is_active` 를 참으로 둔다**(D2) — 그것만 보던 감지가 지운 형식을
+        시험에 고정해 엉뚱한 안내로 실패하거나, 지운 종류로 시험을 만들었다."""
+        from app.shared import ingest
+
+        created = client.post("/api/test-types", json=self.TYPE, headers=admin_headers)
+        assert created.status_code == 201, created.text
+
+        def detected() -> Any:
+            db.expire_all()
+            return ingest.detect(
+                db, workspace_id=workspace.id, filename="probe.csv", data=self.DATA
+            )
+
+        self._format(client, admin_headers, "probe_a")
+        assert detected().profile.key == "probe_a"
+        assert client.delete("/api/formats/probe_a", headers=admin_headers).status_code == 204
+        assert detected().profile is None, "지운 형식을 골랐다"
+
+        self._format(client, admin_headers, "probe_b")
+        assert detected().profile.key == "probe_b"
+        gone = client.delete(f"/api/test-types/{self.TYPE['key']}", headers=admin_headers)
+        assert gone.status_code == 204, gone.text
+        assert detected().test_type is None, "지운 종류를 골랐다"
+
+    def test_종류를_바꿔_붙이면_감지한_형식을_고정하지_않는다(
+        self, client: TestClient, db: Session, admin_headers: dict[str, str], tensile: None
+    ) -> None:
+        """사람이 수집함에서 종류를 바꿔 붙이면 감지한 형식은 다른 종류의 것이다(D10). 고정하면
+        읽기가 그 형식만 써서 엉뚱한 열로 읽거나 실패했다."""
+        from app.modules.tests.models import TestType
+
+        created = client.post("/api/test-types", json=self.TYPE, headers=admin_headers)
+        assert created.status_code == 201, created.text
+        profile = self._format(client, admin_headers, "probe_c")
+        item = PipelineInboxItem(profile_id=uuid.UUID(profile["id"]))
+        probe = db.scalar(select(TestType).where(TestType.key == self.TYPE["key"]))
+        other = db.scalar(select(TestType).where(TestType.key == "tensile"))
+        assert probe is not None and other is not None
+        assert services._profile_for(db, item, probe) == item.profile_id
+        assert services._profile_for(db, item, other) is None
+
+    def test_다른_필수_칸이_있어도_온도_힌트는_실린다(self, db: Session) -> None:
+        """크리프는 가한 응력이 필수라, 필수 전부를 보던 힌트 싣기가 늘 막혀 온도까지
+        버렸다(A6). 빈 필수 칸은 사람이 채운다."""
+        from app.modules.tests.models import TestType
+
+        ensure_builtin_test_types(db)
+        db.commit()
+        creep = db.scalar(select(TestType).where(TestType.key == "creep"))
+        assert creep is not None
+        values, units = services._hint_conditions(db, creep, {"temperature": "80C"})
+        assert values == {"temperature": pytest.approx(353.15)}
+        assert units == {"temperature": "degC"}
+        # 값이 틀린 힌트는 여전히 버린다 — 필수만 안 따질 뿐이다.
+        assert services._hint_conditions(db, creep, {"temperature": "80 mm"}) == ({}, {})

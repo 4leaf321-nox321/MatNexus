@@ -885,10 +885,11 @@ def merge(
             status=422,
         )
 
+    slug = _slug_of(db, source)
     moved = 0
     for table, bindings, _deleted in _COUNT_SOURCES:
         for binding in bindings:
-            if binding.slug != _slug_of(db, source):
+            if binding.slug != slug:
                 continue
             result = db.execute(
                 text(
@@ -937,6 +938,10 @@ def merge(
     target.usage_count += source.usage_count
     db.delete(source)
     _resync(db)
+    # **옮겨 간 쪽도 이름을 다시 짓는다**(2026-12-22, 기능 점검 C3). 표기 고치기(`rename`)는
+    # 훅을 부르는데 병합은 안 불러, 재료 · 하위 이름이 옛 Grade 표기로 남았다 — 다음의 무관한
+    # 저장(메모)이 이름을 바꾸거나 같은 이름에 걸려 409 였다.
+    vocabulary_hooks.fire_rename(db, slug, target.id)
     return moved
 
 

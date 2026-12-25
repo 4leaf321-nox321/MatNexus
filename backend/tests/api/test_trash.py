@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import uuid
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
 from fastapi.testclient import TestClient
@@ -641,3 +641,82 @@ class TestPurgeMany:
             "/api/trash/purge", json={"items": [], "confirm": True}, headers=admin_headers
         )
         assert response.status_code == 422
+
+
+class Test시험_정의_영구_삭제:
+    """**형식이 매달린 시험 정의를 영구 삭제하면 500 이었다**(2026-12-22, 기능 점검 D1).
+
+    지울 때는 시험 수만 보고 영구 삭제는 아무것도 안 봐서 FK 가 막았고, 형식과 함께 골라도
+    정의를 먼저 지우려 들어 같은 자리에서 막혔다.
+    """
+
+    TYPE: ClassVar[dict[str, Any]] = {
+        "key": "purge_probe",
+        "label": "영구 삭제 확인",
+        "abbr": "PP",
+        "parser_key": None,
+        "channels": [
+            {"key": "strain", "label": "변형률", "dimension": "strain", "si_unit": "1"},
+        ],
+        "conditions": [],
+    }
+    FORMAT: ClassVar[dict[str, Any]] = {
+        "key": "purge_probe_csv",
+        "label": "영구 삭제 확인 CSV",
+        "test_type_key": "purge_probe",
+        "definition": {
+            "match": {"extensions": [".csv"], "header_any": ["Strain"]},
+            "columns": {"Strain": {"channel": "strain"}},
+        },
+        "priority": 10,
+    }
+
+    def _made(self, client: TestClient, headers: dict[str, str]) -> str:
+        created = client.post("/api/test-types", json=self.TYPE, headers=headers)
+        assert created.status_code == 201, created.text
+        saved = client.post("/api/formats", json=self.FORMAT, headers=headers)
+        assert saved.status_code == 201, saved.text
+        gone = client.delete(f"/api/test-types/{self.TYPE['key']}", headers=headers)
+        assert gone.status_code == 204, gone.text
+        type_id: str = created.json()["id"]
+        return type_id
+
+    def _purge(
+        self, client: TestClient, headers: dict[str, str], *items: tuple[str, str]
+    ) -> Any:
+        return client.post(
+            "/api/trash/purge",
+            json={"items": [{"kind": k, "id": i} for k, i in items], "confirm": True},
+            headers=headers,
+        )
+
+    def test_형식이_매달려_있으면_무엇인지_말하고_막는다(
+        self, client: TestClient, admin_headers: dict[str, str]
+    ) -> None:
+        type_id = self._made(client, admin_headers)
+        response = self._purge(client, admin_headers, ("test_type", type_id))
+        assert response.status_code == 409, response.text
+        body = response.json()
+        assert body["error"]["code"] == "MNX-TRASH-0008"
+        assert "형식 1건" in body["error"]["message"]
+        assert [row for row in _trash(client, admin_headers) if row["id"] == type_id]
+
+    def test_휴지통의_형식과_함께_고르면_정의를_맨_뒤에_지운다(
+        self, client: TestClient, admin_headers: dict[str, str]
+    ) -> None:
+        type_id = self._made(client, admin_headers)
+        dropped = client.delete(f"/api/formats/{self.FORMAT['key']}", headers=admin_headers)
+        assert dropped.status_code == 204, dropped.text
+        profile = next(
+            row
+            for row in _trash(client, admin_headers)
+            if row["kind"] == "format_profile" and row["name"] == self.FORMAT["label"]
+        )
+        # **정의를 먼저 적어 보낸다** — 서버가 형식부터 지우는지 본다.
+        response = self._purge(
+            client, admin_headers, ("test_type", type_id), ("format_profile", profile["id"])
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["purged"] == 2
+        left = {row["id"] for row in _trash(client, admin_headers)}
+        assert type_id not in left and profile["id"] not in left

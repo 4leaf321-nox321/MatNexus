@@ -77,6 +77,33 @@ class Test적합식:
         assert found["n"] == pytest.approx(truth[2], rel=1e-3)
         assert got.r_squared > 0.9999
 
+    def test_식이_그_구간에서_계산되지_않으면_그_식만_빠진다(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """**사람이 적은 `log(x)` 가 x=0 점에서 비교 전체를 500 으로 만들었다**(2026-12-22,
+        기능 점검 F4). scipy 의 ValueError 를 `compare` 가 못 받아 Voce 결과까지 함께 사라졌다.
+        """
+        fitting.load_builtin()
+        spec = formulas.FormulaSpec(
+            key="log_law",
+            kind="family",
+            label="로그 법칙",
+            expression="a + b * log(x)",
+            variables=(formulas.Variable("x"),),
+            parameters=(
+                formulas.Parameter("a", "Pa", 300e6, 0.0, 1e9),
+                formulas.Parameter("b", "Pa", 20e6, 0.0, 1e9),
+            ),
+        )
+        family = formulas.build_family(spec)
+        monkeypatch.setitem(fitting.FAMILIES, family.key, family)
+        x = np.linspace(0.0, 0.2, 40)
+        y = 250e6 + 200e6 * (1 - np.exp(-12 * x))
+        with pytest.raises(fitting.FittingError, match="로그 법칙"):
+            fitting.fit(family.key, x, y)
+        results = fitting.compare(x, y, families=(family.key, "voce"))
+        assert [one.family for one in results] == ["voce"]
+
     def test_파라미터가_없거나_변수가_x_가_아니면_막는다(self) -> None:
         with pytest.raises(formulas.FormulaSpecError, match="파라미터"):
             formulas.validate(

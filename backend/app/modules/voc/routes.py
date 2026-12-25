@@ -275,11 +275,19 @@ def _notify_changed(
 
     남이 움직이면 낸 사람에게, 낸 사람이 움직이면 마지막으로 다룬 관리자에게 —
     자기가 한 일을 자기에게 알리지 않는다. 받을 사람이 없으면 조용히 넘어간다.
+
+    **낸 사람이 다시 열면 관리자 모두에게**(2026-12-22, 기능 점검 E3). 마지막으로 다룬 한
+    사람에게만 보내면 그 사람이 정지 · 퇴사했거나 손을 뗐을 때 다시 열린 줄 아무도 몰랐다.
+    말만 보탰는데 다룬 사람이 로그인할 수 없어도 같은 길로 간다.
     """
+    to_user: uuid.UUID | None
     if actor.id != item.created_by_id:
         to_user = item.created_by_id
+    elif event.to_status == "open" and event.from_status != "open":
+        to_user = None
     elif previous_handler is not None and previous_handler != item.created_by_id:
-        to_user = previous_handler
+        handler = db.get(User, previous_handler)
+        to_user = previous_handler if handler is not None and handler.can_sign_in else None
     else:
         return
     moved = event.from_status != event.to_status
@@ -293,14 +301,15 @@ def _notify_changed(
         db,
         kind=kinds.NOTIFY_DELIVER,
         payload={
-            "event_kind": "voc.changed",
+            # 받을 사람이 정해지지 않으면 관리자 모두 — 새 VOC 와 같은 규칙(`voc.registered`).
+            "event_kind": "voc.changed" if to_user is not None else "voc.registered",
             "key": f"voc:{item.id}:{event.id}",
             "title": f"VOC #{item.seq} {what}",
             "body": f"{actor.display_name}: {event.note}"
             if event.note
             else actor.display_name,
             "link": f"/voc/{item.id}",
-            "to_user_id": str(to_user),
+            "to_user_id": str(to_user) if to_user is not None else None,
         },
     )
 

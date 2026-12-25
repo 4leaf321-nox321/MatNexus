@@ -830,10 +830,29 @@ def _hint_conditions(
     if not raw:
         return {}, {}
     try:
-        return conditions.normalize_conditions(db, test_type, raw, units)
+        # **필수는 여기서 안 따진다**(2026-12-22, 기능 점검 A6). 힌트는 온도 · 습도뿐인데
+        # 필수 전부를 보면 크리프(응력이 필수)처럼 다른 필수 칸이 있는 종류에서 늘 막혀
+        # 힌트가 통째로 버려졌다. 빈 필수 칸은 사람이 채운다 — 등록은 원래 그렇게 간다.
+        return conditions.normalize_conditions(db, test_type, raw, units, require=False)
     except AppError:
         # 힌트가 틀린 것이지 파일이 틀린 것이 아니다 — 조건 없이 등록하고 사람이 채운다.
         return {}, {}
+
+
+def _profile_for(
+    db: Session, item: PipelineInboxItem, test_type: TestType
+) -> uuid.UUID | None:
+    """감지한 형식을 시험에 고정해도 되는가 — **그 종류의 것일 때만**(2026-12-22, 기능 점검
+    D10). 사람이 수집함에서 종류를 바꿔 붙이면 감지한 형식은 다른 종류의 것이다. 그대로
+    고정하면 읽기가 그 형식만 써서(`_pick_reader` 는 사람이 고른 형식을 존중한다) 엉뚱한
+    열로 읽거나 실패했다. 안 고정하면 붙인 종류의 형식 가운데서 다시 고른다.
+    """
+    if item.profile_id is None:
+        return None
+    profile = db.get(FormatProfile, item.profile_id)
+    if profile is None or profile.deleted_at is not None:
+        return None
+    return item.profile_id if profile.test_type_id == test_type.id else None
 
 
 def register(
@@ -871,7 +890,7 @@ def register(
         instrument=record.get("instrument") or item.hints.get("instrument"),
         division=record.get("division") or item.hints.get("division"),
         note=_register_note(item),
-        profile_id=item.profile_id,
+        profile_id=_profile_for(db, item, test_type),
         conflict_code="MNX-PIPE-0009",
     )
     # 힌트의 조건(온도·습도)은 **이 종류에 그 칸이 있을 때만** 싣는다.

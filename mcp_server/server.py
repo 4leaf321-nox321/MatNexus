@@ -8036,6 +8036,8 @@ async def save_test_type(
         channels    [{key, label, dimension, si_unit, is_required}] — 같은 이름은 같은 단위
         conditions  [{key, label, value_type(number|text|choice|date|boolean), si_unit?, is_required}]
         abbr        약호(TEN · DMA)      parser_key  비우면 형식 정의로 읽는다
+        owner_workspace_slug  새로 만들 때 등록 부서 — 안 주면 내 소속 부서(화면과 같다),
+                    ""(빈 글자)면 부서 없이(자료 관리자만)
 
     고칠 때 채널은 전부 다시 준다. 비운 칸은 지금 값을 둔다. 시험이 붙은 시험법은 서버가
     못 바꾸는 칸을 막는다. 기본이 미리보기(새로/고침 · 충돌 · 바뀌는 채널) — 시험이 붙으면
@@ -8073,6 +8075,12 @@ async def save_test_type(
             "note": "이 미리보기를 사람에게 보이고 확인받은 뒤 dry_run=False 로 다시 부르세요."
             + (" 충돌을 먼저 해결해야 합니다." if conflicts else ""),
         }
+        if not current:
+            plan["owner_workspace"] = (
+                "내 소속 부서"
+                if owner_workspace_slug is None
+                else owner_workspace_slug or "부서 없음(자료 관리자만)"
+            )
         if current:
             before = {str(one.get("key")) for one in current.get("channels") or []}
             after = {str(one.get("key")) for one in channels}
@@ -8089,12 +8097,13 @@ async def save_test_type(
             {**body, "expected_revision": current.get("revision")},
         )
     else:
-        saved = await _send(
-            ctx,
-            "POST",
-            "/test-types",
-            {**body, "key": key, "owner_workspace_slug": owner_workspace_slug},
-        )
+        create: dict[str, Any] = {**body, "key": key}
+        # **안 준 것과 비운 것을 가른다**(2026-12-22, 기능 점검 M1). 늘 None 을 실어 보내던 때
+        # 서버가 「부서 없이」 로 읽어 일반 사용자는 403, 관리자는 부서 없는 시험법이 조용히
+        # 생겼다 — 화면은 소속 부서다. 안 주면 칸을 안 싣고, 빈 글자면 부서 없이 보낸다.
+        if owner_workspace_slug is not None:
+            create["owner_workspace_slug"] = owner_workspace_slug or None
+        saved = await _send(ctx, "POST", "/test-types", create)
     if isinstance(saved, dict) and "error" in saved:
         return saved
     return {

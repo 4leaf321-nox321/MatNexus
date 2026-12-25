@@ -124,6 +124,17 @@ def _check(frequency_hz: np.ndarray, storage_pa: np.ndarray, loss_pa: np.ndarray
         )
     if len(storage_pa) != len(frequency_hz) or len(loss_pa) != len(frequency_hz):
         raise PronyError("주파수·저장·손실의 길이가 서로 다릅니다.")
+    # **값이 아닌 점부터 막는다**(2026-12-22, 기능 점검 F5). NaN 은 아래의 크기 비교를 전부
+    # 지나가서 scipy 가 ValueError(500)를 냈다 — 옛 마스터커브의 손실에 그런 점이 남아 있다.
+    for label, values in (
+        ("주파수", frequency_hz),
+        ("저장 탄성률", storage_pa),
+        ("손실 탄성률", loss_pa),
+    ):
+        if not np.all(np.isfinite(values)):
+            raise PronyError(
+                f"{label}에 값이 아닌 점(NaN · 무한)이 있습니다. 마스터커브를 다시 만드세요."
+            )
     # **겹치는 주파수는 허용한다.** 전에는 엄격히 증가를 요구했는데, 시편
     # 여럿의 마스터커브를 모아 맞출 때(묶음 Prony) 같은 격자에서 잰 점들이
     # 그대로 겹친다 — 그건 오류가 아니라 **한 주파수를 여러 번 잰 것**이고,

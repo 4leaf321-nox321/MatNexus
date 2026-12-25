@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import dataclasses
+import hashlib
 import uuid
 from collections.abc import Callable
 from pathlib import Path
@@ -421,3 +422,98 @@ class TestReplaceSource:
         )
         assert test_services._values_changed(stored.sha256, stored.relative_path, scaled)
         assert test_services._values_changed(None, "없는/곳.parquet", relabeled)
+
+    def test_다시_읽다_저장이_막혀도_옛_곡선_파일이_남는다(
+        self,
+        client: TestClient,
+        db: Session,
+        admin_headers: dict[str, str],
+        run: dict[str, Any],
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """**옛 곡선 파일은 커밋이 끝나야 지운다**(2026-12-22, 기능 점검 A2).
+
+        전에는 곡선을 같은 이름으로 커밋 전에 덮어써서, 그 뒤 저장이 막히면 행은 옛 곡선(옛
+        sha · 행 수)으로 되돌아가는데 파일은 새 내용이었다 — 옛 곡선은 어디에도 없었다.
+        """
+        from app.shared import filestore
+
+        run_id = uuid.UUID(run["id"])
+        assert test_services.parse_run(db, run_id) == "parsed"
+
+        def rows() -> dict[str, tuple[str | None, str]]:
+            db.expire_all()
+            return {
+                one.key: (one.sha256, one.storage_path)
+                for one in db.scalars(select(Curve).where(Curve.test_run_id == run_id))
+            }
+
+        def on_disk() -> set[str]:
+            stored = db.get(TestRun, run_id)
+            assert stored is not None
+            folder = f"{filestore.run_dir(run_id, stored.created_at)}/curves"
+            return {f"{folder}/{one.name}" for one in filestore.resolve(folder).iterdir()}
+
+        def intact(found: dict[str, tuple[str | None, str]]) -> None:
+            for sha, path in found.values():
+                assert hashlib.sha256(filestore.read_bytes(path)).hexdigest() == sha
+
+        before = rows()
+        assert before
+        intact(before)
+
+        # 단위를 고쳐 다시 읽은 셈(힘 1000배) — 곡선을 쓴 **뒤의** 저장이 막힌다.
+        original = test_services._pick_reader
+
+        def scaled(*args: Any) -> Any:
+            picked = original(*args)
+            assert picked is not None
+            how, source, notes = picked
+
+            def read(raw: bytes) -> Any:
+                parsed = source(raw)
+                curves = tuple(
+                    dataclasses.replace(
+                        curve,
+                        channels=tuple(
+                            dataclasses.replace(
+                                one,
+                                values=tuple(
+                                    None if value is None else value * 1000
+                                    for value in one.values
+                                ),
+                            )
+                            if one.key == "force"
+                            else one
+                            for one in curve.channels
+                        ),
+                    )
+                    for curve in parsed.all_curves
+                )
+                return dataclasses.replace(parsed, curves=curves)
+
+            return how, read, notes
+
+        def reparse() -> str:
+            again = client.post(f"/api/test-runs/{run['id']}/reparse", headers=admin_headers)
+            assert again.status_code == 202, again.text
+            return test_services.parse_run(db, run_id)
+
+        def blocked(*_args: Any) -> None:
+            raise RuntimeError("저장 중 막힘")
+
+        summary = test_services._store_summary
+        monkeypatch.setattr(test_services, "_pick_reader", scaled)
+        monkeypatch.setattr(test_services, "_store_summary", blocked)
+        assert reparse() == "failed"
+        assert rows() == before, "행은 옛 곡선 그대로"
+        intact(before)
+        assert on_disk() == {path for _, path in before.values()}, "새로 쓴 파일은 치운다"
+
+        # 막힘이 풀려 다시 읽으면 새 곡선이 되고, 옛 파일은 커밋한 뒤에 지운다.
+        monkeypatch.setattr(test_services, "_store_summary", summary)
+        assert reparse() == "parsed"
+        after = rows()
+        assert {sha for sha, _ in after.values()} != {sha for sha, _ in before.values()}
+        intact(after)
+        assert on_disk() == {path for _, path in after.values()}, "옛 파일은 남기지 않는다"

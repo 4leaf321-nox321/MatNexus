@@ -141,6 +141,20 @@ class Test칸_폭:
         with pytest.raises(export.ExportError, match="숫자가 아닙니다"):
             template.fit(float("nan"), 10)
 
+    def test_고정폭은_칸을_넘기지_않는다(self) -> None:
+        """2026-12-22 기능 점검 F7 — 파이썬 형식의 폭은 「최소」 라 넘치는 값이 옆 칸을 밀었다.
+        솔버는 그것을 오류로 알려 주지 않고 다른 필드로 읽는다. 넘치면 칸에 드는 가장 정밀한
+        것으로 적는다."""
+        right, left = template.FORMATS["fixed"], template.FORMATS["fixed_left"]
+        assert right(123456.789, [8, 4]) == "123456.8"
+        assert left(-7.85e-9, [8, 2]) == "-7.85E-9"
+        assert right(-7.85e-9, [8, 2]) == "-7.85E-9"
+        # 드는 값은 전과 글자까지 같다.
+        assert right(200e9, [20, 9]) == f"{200e9:>20.9E}"
+        assert left(0.3, [16, 8]) == f"{0.3:<16.8E}"
+        with pytest.raises(export.ExportError):
+            right(1e300, [4, 1])
+
     def test_모르는_형식은_거절한다(self) -> None:
         """**조용히 자유 형식으로 떨어지면 안 된다** — 고정폭 솔버가 말없이 틀린
         덱을 받는다."""

@@ -10,10 +10,12 @@ from __future__ import annotations
 import uuid
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from typing import Any
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.orm import Session
 
+from app.modules.accounts.models import User
 from app.modules.commissions.models import Commission
 from app.modules.workspaces.models import WorkspaceMember
 
@@ -58,14 +60,33 @@ def due_soon(db: Session, *, today: date) -> dict[uuid.UUID, list[Commission]]:
     if not rows:
         return {}
 
-    # 담당자 없는 건의 받는 부서 관리자 — **한 번에 읽는다**(건마다 물으면 N+1).
-    unassigned = {one.lab_workspace_id for one in rows if one.assignee_id is None}
+    # **맡은 사람이 그 자리에 있어야 맡은 것이다**(2026-12-22, 기능 점검 E3). 정지 · 삭제 ·
+    # 받는 부서를 떠난 담당자에게만 보내면 알림이 아무에게도 안 닿는다 — 그때는 담당자 없는
+    # 건처럼 받는 부서 관리자에게. 관리자도 로그인할 수 있는 사람만 센다.
+    assigned = {one.assignee_id for one in rows if one.assignee_id is not None}
+    present = (
+        {
+            (workspace_id, user_id)
+            for workspace_id, user_id in db.execute(
+                _present(WorkspaceMember.user_id.in_(assigned))
+            ).all()
+        }
+        if assigned
+        else set()
+    )
+
+    def handler(one: Commission) -> uuid.UUID | None:
+        if one.assignee_id is None or (one.lab_workspace_id, one.assignee_id) not in present:
+            return None
+        return one.assignee_id
+
+    # 맡은 사람이 없는 건의 받는 부서 관리자 — **한 번에 읽는다**(건마다 물으면 N+1).
+    unassigned = {one.lab_workspace_id for one in rows if handler(one) is None}
     managers: dict[uuid.UUID, list[uuid.UUID]] = defaultdict(list)
     if unassigned:
         found = db.execute(
-            select(WorkspaceMember.workspace_id, WorkspaceMember.user_id).where(
-                WorkspaceMember.workspace_id.in_(unassigned),
-                WorkspaceMember.role == "manager",
+            _present(
+                WorkspaceMember.workspace_id.in_(unassigned), WorkspaceMember.role == "manager"
             )
         ).all()
         for workspace_id, user_id in found:
@@ -73,14 +94,24 @@ def due_soon(db: Session, *, today: date) -> dict[uuid.UUID, list[Commission]]:
 
     made: dict[uuid.UUID, list[Commission]] = defaultdict(list)
     for one in rows:
+        found_handler = handler(one)
         targets = (
-            [one.assignee_id]
-            if one.assignee_id is not None
+            [found_handler]
+            if found_handler is not None
             else managers.get(one.lab_workspace_id, [])
         )
         for user_id in targets:
             made[user_id].append(one)
     return {user_id: sorted(items, key=_due_key) for user_id, items in made.items()}
+
+
+def _present(*where: Any) -> Select[tuple[uuid.UUID, uuid.UUID]]:
+    """`(부서, 사람)` — 그 부서 멤버이고 **로그인할 수 있는** 사람(`User.can_sign_in`)."""
+    return (
+        select(WorkspaceMember.workspace_id, WorkspaceMember.user_id)
+        .join(User, User.id == WorkspaceMember.user_id)
+        .where(User.status == "active", User.deleted_at.is_(None), *where)
+    )
 
 
 def _due_key(item: Commission) -> tuple[date, int]:

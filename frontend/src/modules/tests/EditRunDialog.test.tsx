@@ -101,6 +101,35 @@ describe('EditRunDialog', () => {
     expect(onDone).toHaveBeenCalled()
   })
 
+  it('예/아니오 조건은 골라서 고친다 — 글자로 적은 「아니오」 가 참이 되던 자리(A3)', async () => {
+    const user = userEvent.setup()
+    const notched = {
+      ...TYPE,
+      conditions: [
+        {
+          key: 'notched',
+          label: '노치',
+          value_type: 'boolean',
+          dimension: null,
+          si_unit: null,
+          choices: null,
+          is_required: false,
+        },
+      ],
+    } as unknown as TestType
+    const run = { ...RUN, conditions: { notched: true } } as unknown as TestRunDetail
+    render(<EditRunDialog run={run} testType={notched} onClose={vi.fn()} onDone={vi.fn()} />)
+
+    const box = screen.getByLabelText('노치')
+    expect(box).toHaveDisplayValue('예')
+    await user.selectOptions(box, '아니오')
+    await user.click(screen.getByRole('button', { name: '저장' }))
+
+    await waitFor(() => expect(update).toHaveBeenCalled())
+    const [, payload] = update.mock.calls[0] as [string, Record<string, unknown>]
+    expect(payload.conditions).toEqual({ notched: 'false' })
+  })
+
   it('곡선 출처를 고쳐 보낸다', async () => {
     const user = userEvent.setup()
     render(<EditRunDialog run={RUN} testType={TYPE} onClose={vi.fn()} onDone={vi.fn()} />)

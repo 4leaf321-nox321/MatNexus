@@ -110,6 +110,14 @@ class Test적합:
         with pytest.raises(PronyError, match="증가 순"):
             fit_prony(reversed_hz, STORAGE_PA, LOSS_PA, terms=3)
 
+    def test_값이_아닌_점이_있으면_거절한다(self) -> None:
+        """**NaN 은 크기 비교를 전부 지나간다**(2026-12-22, 기능 점검 F5) — 음수 검사를 지나
+        scipy 에서 500 이었다. 옛 마스터커브의 손실에 그런 점이 남아 있다."""
+        loss = LOSS_PA.copy()
+        loss[7] = np.nan
+        with pytest.raises(PronyError, match="손실 탄성률에 값이 아닌 점"):
+            fit_prony(FREQUENCY_HZ, STORAGE_PA, loss, terms=3)
+
 
 class Test경계에붙은완화시간:
     def test_관측_밖을_외삽하면_말한다(self) -> None:

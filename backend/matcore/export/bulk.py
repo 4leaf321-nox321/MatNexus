@@ -699,6 +699,10 @@ def _hyper_head(deck: Deck, solver: str) -> list[str]:
     ]
 
 
+#: MATHP(다항식)가 받는 초탄성 식 — Ogden 은 MATHE(SOL 400) 라 안 낸다.
+MATHP_FAMILIES = ("neo_hookean", "mooney_rivlin", "yeoh", "polynomial_2")
+
+
 @register_renderer(
     key="nastran_hyperelastic",
     label="Nastran (초탄성)",
@@ -710,7 +714,19 @@ def _hyper_head(deck: Deck, solver: str) -> list[str]:
     ),
     keywords=("MATHP*",),
     needs=(
-        Need("hyperelastic", rows_min=1),
+        Need(
+            "hyperelastic",
+            rows_min=1,
+            # **받는 식만 「가능」 이다**(2026-12-22, 기능 점검 F2). 블록만 보던 때 못 옮기는
+            # 식의 카드에도 형식 목록 · BOM 이 「가능」 이라 하고, 내려받으면 422 였다.
+            any_of=(("model", MATHP_FAMILIES), ("family", MATHP_FAMILIES)),
+            why=(
+                "Neo-Hookean · Mooney-Rivlin · Yeoh · 2차 다항식으로 맞춘 "
+                "카드에서만 냅니다 — MSC 의 MATHP 는 다항식이라 Ogden 을 못 "
+                "받습니다. OptiStruct · Abaqus · ANSYS · LS-DYNA · Radioss "
+                "형식을 쓰세요."
+            ),
+        ),
         Need("elastic", values=("poisson_ratio", "density"), optional=True),
     ),
 )

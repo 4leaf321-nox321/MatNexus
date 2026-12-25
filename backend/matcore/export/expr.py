@@ -372,7 +372,9 @@ def _call(node: ast.Call, scope: Scope, text: str) -> Any:
     args = [_number(_eval(arg, scope, text), text) for arg in node.args]
     try:
         return FUNCTIONS[name](*args)
-    except (ValueError, TypeError) as exc:
+    except (ValueError, TypeError, ArithmeticError) as exc:
+        # 넘침도 같은 자리다(2026-12-22, 기능 점검 F6) — `exp(1000)` 이 OverflowError 로 500
+        # 이었다. 이항 연산(`**` · `/`)은 이미 위에서 받는다.
         raise BadExpression(f"{name} 를 계산할 수 없습니다: {exc}") from exc
 
 

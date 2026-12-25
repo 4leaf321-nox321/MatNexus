@@ -18,6 +18,7 @@ import { Loader2, Upload } from 'lucide-react'
 import { useEffect, useState } from 'react'
 
 import { testsApi } from '@/modules/tests/api'
+import { ConditionValueInput } from '@/modules/tests/ConditionValueInput'
 import { CurveOriginSelect } from '@/modules/tests/CurveOriginSelect'
 import type { TestRunDetail, TestType } from '@/modules/tests/api'
 import { VocabularyField } from '@/modules/vocabulary/VocabularyField'
@@ -165,29 +166,12 @@ export function EditRunDialog({ run, testType, onClose, onDone }: Props) {
                     {field.si_unit && ` (${display(field.si_unit, field.dimension).unit})`}
                     {field.is_required && <span className="text-destructive"> *</span>}
                   </Label>
-                  {field.value_type === 'choice' ? (
-                    <select
-                      id={`edit-${field.key}`}
-                      className="border-input bg-background h-9 w-full rounded-md border px-2 text-sm"
-                      value={conditions[field.key] ?? ''}
-                      onChange={(event) => setCondition(field.key, event.target.value)}
-                    >
-                      <option value="">—</option>
-                      {(field.choices ?? []).map((one) => (
-                        <option key={one} value={one}>
-                          {one}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <Input
-                      id={`edit-${field.key}`}
-                      type={field.value_type === 'number' ? 'number' : 'text'}
-                      step="any"
-                      value={conditions[field.key] ?? ''}
-                      onChange={(event) => setCondition(field.key, event.target.value)}
-                    />
-                  )}
+                  <ConditionValueInput
+                    id={`edit-${field.key}`}
+                    field={field}
+                    value={conditions[field.key] ?? ''}
+                    onChange={(value) => setCondition(field.key, value)}
+                  />
                 </div>
               ))}
             </div>

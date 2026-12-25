@@ -422,7 +422,9 @@ def update_commission(
             status=422,
         )
     if payload.lab_workspace_slug is not None:
-        item.lab_workspace_id = services.lab_workspace(db, payload.lab_workspace_slug).id
+        services.change_lab(
+            db, item, services.lab_workspace(db, payload.lab_workspace_slug), actor=user
+        )
     if "sample_plan" in sent:
         item.sample_plan = (payload.sample_plan or "").strip() or None
     if "due_on" in sent:
@@ -528,6 +530,9 @@ def add_event(
     previous_handler = item.status_by_id
     was_draft = item.status == "draft"
     event = services.move(db, item, actor=user, target=target, note=note)
+    released = 0
+    if target == "submitted" and event.from_status == "rejected":
+        released = services.release_runs(db, item, actor=user)
     if target == "submitted" and (was_draft or event.from_status == "rejected"):
         services.notify_submitted(db, item, user)
     else:
@@ -540,7 +545,12 @@ def add_event(
         target_id=item.id,
         target_label=item.title,
         workspace_id=item.requester_workspace_id,
-        changes={"from": event.from_status, "to": target, "note": note},
+        changes={
+            "from": event.from_status,
+            "to": target,
+            "note": note,
+            **({"released_runs": released} if released else {}),
+        },
     )
     db.commit()
     return _detail(db, item, user)

@@ -29,12 +29,14 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.modules.materials.models import Sample, Specimen
 from app.modules.tests.models import TestConditionField, TestRun, TestSummary, TestType
+from app.shared import conditions as condition_rules
 from app.shared.errors import AppError
 from matcore import naming, units
 
@@ -95,7 +97,7 @@ class Row:
     시편이 `NA` 로 생겼고, 같은 표를 다시 올리면 같은 시편이 또 생겼다."""
     specimen: Specimen | None = None
     creates_specimen: bool = False
-    conditions: dict[str, float] = field(default_factory=dict)
+    conditions: dict[str, Any] = field(default_factory=dict)
     condition_units: dict[str, str] = field(default_factory=dict)
     summaries: list[tuple[str, str, float | None, str | None, str]] = field(
         default_factory=list
@@ -188,6 +190,13 @@ def _wrong_dimension(name: str, unit: str | None, dimension: str | None) -> str 
     )
 
 
+def _header_unit(column: Column, spec: TestConditionField) -> str | None:
+    """조건 열 머리의 단위 — 숫자 칸만, 표기는 표의 이름으로(`degC` → `°C`)."""
+    if spec.value_type != "number" or not column.unit or column.unit == "1":
+        return None
+    return units.canonical(column.unit) or column.unit
+
+
 def _si(value: str, unit: str | None) -> tuple[float | None, str]:
     """숫자와 단위를 SI 로. 단위가 없으면 무차원으로 둔다."""
     number = float(value)
@@ -221,6 +230,7 @@ def plan(
         )
     )
     columns = read_header([part.strip() for part in body.pop(0).split("\t")], conditions_of)
+    fields_by_key = {spec.key: spec for spec in conditions_of}
 
     known = {
         specimen.record_name: specimen
@@ -241,6 +251,8 @@ def plan(
     }
 
     rows: list[Row] = []
+    #: 이 표에서 새로 만들 시편 — 같은 시편이 두 줄이면 만드는 것은 첫 줄 하나다(A7).
+    planned: set[str] = set()
     for raw in body:
         if not raw.strip():
             rows.append(Row(raw, "skipped"))
@@ -250,7 +262,7 @@ def plan(
         label = ""
         orientation = ""
         origin: str | None = None
-        conditions: dict[str, float] = {}
+        conditions: dict[str, Any] = {}
         condition_units: dict[str, str] = {}
         summaries: list[tuple[str, str, float | None, str | None, str]] = []
         warnings: list[str] = []
@@ -269,14 +281,22 @@ def plan(
             elif not cell:
                 continue
             elif column.kind == "condition":
+                # **시험 등록과 같은 판정이다**(2026-12-22, 기능 점검 A8). 숫자로만 읽던 때
+                # 글자 조건(하중 방식 · 시험 그룹)이 버려지고, 선택지 밖의 값이 들어가고,
+                # 글자 칸의 「1」 이 1.0 이 됐다.
+                spec = fields_by_key[column.key]
                 try:
-                    value, _ = _si(cell, column.unit)
-                except (ValueError, units.UnknownUnit):
-                    warnings.append(f"'{column.label}' 값을 못 읽었습니다: {cell}")
+                    value, unit = condition_rules.normalize_value(
+                        spec, cell, _header_unit(column, spec)
+                    )
+                except AppError as exc:
+                    warnings.append(
+                        f"'{column.label}' 값을 못 읽었습니다: {cell} — {exc.message}"
+                    )
                     continue
-                if value is not None:
-                    conditions[column.key] = value
-                    condition_units[column.key] = column.unit or "1"
+                conditions[column.key] = value
+                if unit:
+                    condition_units[column.key] = unit
             else:
                 try:
                     # **저장은 SI 다.** 헤더가 MPa 라도 담기는 것은 Pa 이고,
@@ -333,6 +353,23 @@ def plan(
             )
             continue
 
+        missing = [
+            spec.label
+            for spec in conditions_of
+            if spec.is_required and spec.key not in conditions
+        ]
+        if missing:
+            # 줄은 만든다 — 장비 요약표에는 조건이 없기도 하다. 다만 미리보기에서 보이게 한다.
+            warnings.append(
+                f"필수 조건이 비어 있습니다: {', '.join(missing)} — 시험은 만들지만 고칠 때 "
+                "채워야 저장됩니다."
+            )
+
+        creates = False
+        if specimen is None:
+            key = _new_specimen_key(sample, label, orientation)
+            creates = key not in planned
+            planned.add(key)
         rows.append(
             Row(
                 raw,
@@ -340,7 +377,7 @@ def plan(
                 specimen_label=label,
                 orientation=orientation,
                 specimen=specimen,
-                creates_specimen=specimen is None,
+                creates_specimen=creates,
                 conditions=conditions,
                 condition_units=condition_units,
                 summaries=summaries,
@@ -349,6 +386,23 @@ def plan(
             )
         )
     return rows
+
+
+def _new_specimen_key(sample: Sample, label: str, orientation: str) -> str:
+    """새로 만들 시편이 같은 시편인지 가르는 이름(2026-12-22, 기능 점검 A7).
+
+    번호가 있으면 만들어질 시편 이름이다 — `MD-3` 과 `3`(방향 MD)은 같은 시편이다. 번호가
+    없으면 적힌 그대로다. 전에는 같은 새 시편이 두 줄이면 시편을 두 번 만들어 유일 인덱스에서
+    500 이었다. 한 시편에 시험이 여럿인 것은 정상이라 둘째 줄은 그 시편의 다음 시험이 된다.
+    """
+    seq = _seq(label)
+    if seq is None:
+        return f"label:{label}"
+    return naming.specimen_name(
+        sample=sample.record_name,
+        orientation=_orientation_of(label, orientation),
+        seq_no=seq,
+    )
 
 
 def _seq(label: str) -> int | None:
@@ -373,10 +427,15 @@ def apply(
     user_id: uuid.UUID | None,
 ) -> list[Row]:
     """계획대로 시험을 만든다. **곡선은 없다.**"""
+    created: dict[str, Specimen] = {}
     for row in rows:
         if row.status != "new":
             continue
         specimen = row.specimen
+        if specimen is None:
+            specimen = created.get(
+                _new_specimen_key(sample, row.specimen_label, row.orientation)
+            )
         if specimen is None:
             orientation = _orientation_of(row.specimen_label, row.orientation)
             seq_no = _seq(row.specimen_label) or _next_specimen_seq(db, sample, orientation)
@@ -392,7 +451,8 @@ def apply(
             )
             db.add(specimen)
             db.flush()
-            row.specimen = specimen
+            created[_new_specimen_key(sample, row.specimen_label, row.orientation)] = specimen
+        row.specimen = specimen
 
         seq_no = (
             db.scalar(

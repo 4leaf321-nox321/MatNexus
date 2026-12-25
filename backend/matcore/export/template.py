@@ -124,6 +124,20 @@ def fit(value: float, width: int) -> str:
     return best.rjust(width)
 
 
+def _fixed(value: Any, args: Sequence[Any], *, left: bool) -> str:
+    """`["fixed", 폭, 자릿수]` — **칸을 넘기지 않는다**(2026-12-22, 기능 점검 F7).
+
+    전에는 파이썬 형식의 폭이 「최소」 라 `["fixed_left", 8, 4]` 가 `7.8500E-09`(10자)를 적어
+    옆 칸을 밀었다 — 솔버는 그것을 오류로 알려 주지 않고 다른 필드로 읽는다. 넘치면 칸에
+    드는 것 가운데 가장 정밀한 것(`fit`)으로 적고, 그것도 안 들면 멈춘다.
+    """
+    width = int(args[0])
+    text = f"{value:.{int(args[1])}E}"
+    if len(text) > width:
+        text = fit(value, width).strip()
+    return text.ljust(width) if left else text.rjust(width)
+
+
 #: 파이썬 형식 문자열 가운데 **허용하는 모양**. 폭은 세 자리까지 — 끝없는 폭으로 메모리를
 #: 채우는 정의를 저장 전에 막는다.
 _SPEC = re.compile(
@@ -161,11 +175,11 @@ FORMATS: dict[str, Callable[[Any, Sequence[Any]], str]] = {
     # Abaqus·JSON 이 쓰는 자유 형식.
     "free": lambda value, args: f"{value:.12E}",
     # 고정폭. `["fixed", 20, 9]` → 20칸 오른쪽 맞춤, 지수부 9자리.
-    "fixed": lambda value, args: f"{value:>{int(args[0])}.{int(args[1])}E}",
+    "fixed": lambda value, args: _fixed(value, args, left=False),
     # **왼쪽 맞춤 고정폭.** Nastran·OptiStruct 벌크 데이터가 이쪽이다 —
     # `MAT1    1       210000. .3      `. 오른쪽 맞춤만 두면 그 솔버의 덱을
     # 낼 수 없고, 칸이 밀린 덱은 솔버가 오류로 알려 주지 않는다.
-    "fixed_left": lambda value, args: f"{value:<{int(args[0])}.{int(args[1])}E}",
+    "fixed_left": lambda value, args: _fixed(value, args, left=True),
     # 고정폭 · **칸에 드는 만큼 정밀하게** — `["fit", 10]`. LS-DYNA 10칸이 쓴다(`fit`).
     "fit": lambda value, args: fit(value, int(args[0])),
     # 파이썬 형식 그대로 — 정수 칸(`>10d`)·주석의 유효숫자(`.6g`). 모양은 `_SPEC` 이 막는다.

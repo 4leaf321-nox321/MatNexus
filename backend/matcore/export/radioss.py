@@ -227,6 +227,10 @@ def _rubber_poisson(deck: Deck) -> float:
     return poisson
 
 
+#: LAW42(Ogden 꼴)로 정확히 옮기는 초탄성 식 — 렌더러의 분기와 같다.
+LAW42_FAMILIES = ("neo_hookean", "mooney_rivlin", "ogden_1")
+
+
 @register_renderer(
     key="openradioss_hyperelastic",
     label="Radioss (초탄성)",
@@ -238,7 +242,19 @@ def _rubber_poisson(deck: Deck) -> float:
     ),
     keywords=("/MAT/LAW42", "/UNIT/1", "/END"),
     needs=(
-        Need("hyperelastic", rows_min=1),
+        Need(
+            "hyperelastic",
+            rows_min=1,
+            # **받는 식만 「가능」 이다**(2026-12-22, 기능 점검 F2). 블록만 보던 때 못 옮기는
+            # 식의 카드에도 형식 목록 · BOM 이 「가능」 이라 하고, 내려받으면 422 였다.
+            any_of=(("model", LAW42_FAMILIES), ("family", LAW42_FAMILIES)),
+            why=(
+                "Neo-Hookean · Mooney-Rivlin · Ogden 으로 맞춘 카드에서만 "
+                "냅니다 — Yeoh · 2차 다항식은 LAW42(Ogden 꼴)로 옮기면 다른 "
+                "재료가 됩니다. Abaqus · ANSYS · LS-DYNA · OptiStruct 형식을 "
+                "쓰세요."
+            ),
+        ),
         # **푸아송비를 지어내지 않는다.** 명시적 솔버는 체적 강성이 있어야 돌고, 그 값을
         # 0.495 로 채우면 잰 값인지 우리가 넣은 값인지 덱에서 모른다.
         Need("elastic", values=("poisson_ratio", "density")),

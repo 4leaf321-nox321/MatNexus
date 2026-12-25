@@ -81,16 +81,23 @@ const HINTS: Record<string, string> = {
     '「와이블 강도 분포」 · 「박리 · 이탈력 묶음」 이 곡선 없는 시험의 이 값을 씁니다.',
 }
 
-/** 종류를 고르면 채우는 기본 열 — 필수 조건, 묶음이 읽는 요약값, 나머지 숫자 조건 순. */
+/**
+ * 종류를 고르면 채우는 기본 열 — 필수 조건, 묶음이 읽는 요약값, 나머지 숫자 조건 순.
+ *
+ * **필수 조건은 글자 조건도 깐다**(2026-12-22, 기능 점검 A8). 서버가 요약표의 글자 조건을
+ * 버리던 때는 숫자 조건만 깔았다 — 이제 같은 판정으로 담으니 빠뜨리면 「필수 조건이 비어
+ * 있습니다」 가 줄마다 뜬다. 선택 글자 조건(시험 그룹 · 센서 종류)은 늘 있어 깔지 않는다.
+ */
 export function defaultColumns(type: TestType | undefined): string {
   if (!type || type.key === 'tensile') return TENSILE_COLUMNS
-  const numeric = type.conditions.filter((field) => field.value_type === 'number')
   const label = (field: TestType['conditions'][number]) =>
     axisLabel(field.label, field.si_unit, field.dimension)
   return [
-    ...numeric.filter((field) => field.is_required).map(label),
+    ...type.conditions.filter((field) => field.is_required).map(label),
     ...(SUMMARY_KEYS[type.key] ?? []).map((one) => axisLabel(one.header, one.siUnit)),
-    ...numeric.filter((field) => !field.is_required).map(label),
+    ...type.conditions
+      .filter((field) => field.value_type === 'number' && !field.is_required)
+      .map(label),
   ].join(', ')
 }
 

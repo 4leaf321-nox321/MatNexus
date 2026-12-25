@@ -124,6 +124,24 @@ class Need:
     """`any_of` 가 안 맞을 때 사람에게 할 말 — 「Johnson-Cook 으로 맞춘 카드에서만 A·B·n 을
     낸다」. 비우면 값 이름과 받는 것을 늘어놓는다. 내보내기는 이 말 하나로 거절한다 —
     「푸아송비 · 밀도가 없다」 는 일반 문구를 붙이면 엉뚱한 것을 고치게 된다."""
+    check: Callable[[Deck], object] | None = None
+    """**블록 값으로는 못 적는 요구** — 덱을 받아, 못 내면 `ExportError` 로 그 까닭을 말한다.
+    블록의 다른 요구가 다 찼을 때만 부른다. 보통 렌더러가 쓰는 그 읽기 함수를 그대로 준다.
+
+    모델 파라미터처럼 「어느 행들이 그 식의 한 벌로 모였는가」 는 값 · 줄 수로 못 가른다.
+    크리프 · Anand 덱이 줄 수만 보던 때 아무 벌이 든 카드의 형식 목록에 떠, 누르면 렌더러가
+    거절했다(2026-12-22, 기능 점검 F3). 내보내기는 `why` 처럼 이 말 하나로 거절한다."""
+
+
+def _check_said(deck: Deck, need: Need) -> str | None:
+    """`Need.check` 가 거절한 말 — 거절이 없거나 블록의 다른 요구가 아직 모자라면 `None`."""
+    if need.check is None or _plain_gaps(deck, need):
+        return None
+    try:
+        need.check(deck)
+    except ExportError as exc:
+        return str(exc)
+    return None
 
 
 def _off_formula(deck: Deck, need: Need) -> bool:
@@ -408,6 +426,15 @@ def need_gaps(
     전에는 둘이 같은 고리를 따로 들고 있어, 조건을 하나 더하면 한쪽만 고쳐질 자리였다. 이름표만
     부르는 쪽이 고른다(`label(block)` · `label(block, key)`). `optional` 은 부르는 쪽이 거른다.
     """
+    gaps = _plain_gaps(deck, need, label)
+    said = _check_said(deck, need)
+    return (*gaps, said) if said else gaps
+
+
+def _plain_gaps(
+    deck: Deck, need: Need, label: Callable[..., str] | None = None
+) -> tuple[str, ...]:
+    """`need_gaps` 에서 `Need.check` 를 뺀 것 — 블록 · 값 · 줄 수 · 식."""
     name = label or _label
     if not deck.has(need.block):
         return (name(need.block),)
@@ -1919,7 +1946,6 @@ def render_openradioss_thermal(deck: Deck) -> Rendered:
             "# EXPANSION: 이 블록에 자리가 없어 안 실었습니다. 역학 법칙 쪽에 넣으세요."
         )
 
-    initial = conductivities[0][0]
     lines.append(
         f"# RHOCP = density x specific_heat = {_free(density)} x {_free(heats[0][1])}"
     )
@@ -1929,8 +1955,14 @@ def render_openradioss_thermal(deck: Deck) -> Rendered:
     # 이름은 주석으로 남긴다 — 덱에서 짝을 찾을 때 쓴다.
     lines.append(f"# {deck.name}")
     lines.append(f"/HEAT/MAT/{deck.solver_id}/1")
+    # **T0 은 초기 온도다**(Altair `/HEAT/MAT`: 「Initial temperature … Default = 300K」) —
+    # 전도도 식의 기준 온도가 아니다. 전에는 전도도 표의 가장 낮은 온도(표가 없으면 0)를
+    # 적어서, `/INITEMP` 없는 해석이 그 온도에서 시작했다(2026-12-18 기능 점검 F8). 해석을
+    # 몇 도에서 시작할지는 재료가 아니라 모델이 정할 일이라 비워 솔버 기본값에 맡긴다.
+    lines.append("# T0(초기 온도)은 비웠습니다 — 솔버 기본값 300 K. 해석을 시작할 온도는")
+    lines.append("# 모델마다 여기나 /INITEMP 로 정하세요.")
     lines.append(f"#{'T0':>19}{'RHOCP':>20}{'AS':>20}{'BS':>20}")
-    lines.append(_fixed(initial) + _fixed(volumetric) + _fixed(intercept) + _fixed(slope))
+    lines.append(" " * 20 + _fixed(volumetric) + _fixed(intercept) + _fixed(slope))
     # 둘째 줄도 파서가 무조건 읽는다. 비우면 기본값(녹는점 1e20 · EFRAC 1)이다 — 0 을
     # 적으면 녹는점이 0 인 재료가 된다.
     lines.append(f"#{'T_melt':>19}{'AL':>20}{'BL':>20}{'EFRAC':>20}")
@@ -2557,6 +2589,14 @@ def render(
                 for need in off
             )
         )
+    # 블록은 다 찼는데 렌더러의 읽기가 거절한다(`Need.check`) — 모자란 것이 그것뿐이면 그 말만.
+    refused = [
+        said
+        for need in target.needs
+        if not need.optional and (said := _check_said(deck, need))
+    ]
+    if refused and len(refused) == len(missing):
+        raise ExportError(" ".join(refused))
     if missing:
         raise ExportError(
             f"{target.label} 덱에 {', '.join(missing)} 가 필요한데 카드에 없습니다. "

@@ -192,3 +192,25 @@ def test_모르는_설정은_이름을_대고_막는다() -> None:
     members = [member("A", 0.001), member("B", 1.0)]
     with pytest.raises(groups.GroupError, match="모르는 설정입니다: nonsense"):
         groups.run_group("tensile.rate_family", members, {"nonsense": 1})
+
+
+class Test수의_범위를_넘으면:
+    def test_묶음_계산의_넘침은_못_한다는_말로_멈춘다(self) -> None:
+        """크리프 식 · Cowper-Symonds · S-N 의 `math.exp` 넘침이 OverflowError 로 500 이었다
+        (2026-12-22, 기능 점검 F6). 묶음이 무엇이든 같은 자리에서 「못 한다」 가 된다."""
+        import math
+
+        from matcore import registry
+
+        plugin_id = "test.overflowing_group"
+
+        @registry.register(id=plugin_id, kind="grouping", label="넘치는 묶음", min_members=1)
+        def overflowing(members: list[groups.Member]) -> groups.GroupOutcome:
+            math.exp(1000.0)
+            raise AssertionError("닿지 않는다")
+
+        try:
+            with pytest.raises(groups.GroupError, match="수의 범위를 넘었습니다"):
+                groups.run_group(plugin_id, [member("A", 0.001)], {})
+        finally:
+            registry._REGISTRY.pop(plugin_id, None)

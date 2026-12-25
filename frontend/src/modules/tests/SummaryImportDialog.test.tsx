@@ -236,3 +236,17 @@ describe('박리 · 이탈력 요약값 열 (2026-10-20)', () => {
     expect(defaultColumns(adhesion)).toBe('max_force (N), peel_strength (N/m), 시험 온도 (°C)')
   })
 })
+
+describe('필수 글자 조건 (2026-12-22, 기능 점검 A8)', () => {
+  it('필수면 글자 조건도 기본 열에 깔고, 선택 글자 조건은 깔지 않는다', () => {
+    const type = {
+      key: 'custom',
+      conditions: [
+        field('temperature', '시험 온도', 'K', 'temperature', false),
+        { ...field('loading', '하중 방식', '', '', true), si_unit: null, dimension: null, value_type: 'text' },
+        { ...field('group', '시험 그룹', '', '', false), si_unit: null, dimension: null, value_type: 'text' },
+      ],
+    } as unknown as Parameters<typeof defaultColumns>[0]
+    expect(defaultColumns(type)).toBe('하중 방식, 시험 온도 (°C)')
+  })
+})

@@ -45,6 +45,11 @@ TABLE_LABELS: dict[str, str] = {
     "guide_revisions": "가이드 리비전",
     "guide_assets": "가이드 그림",
     "commissions": "측정 의뢰",
+    "commission_items": "측정 의뢰 항목",
+    "format_profiles": "형식",
+    "processing_recipes": "처리 레시피",
+    "property_cards": "카드",
+    "ensemble_results": "대표 곡선",
 }
 
 #: **함께 지우지 않는 기록** — DB 규칙이 CASCADE 여도 지우려면 먼저 정리해야 하는 표(2026-11-28

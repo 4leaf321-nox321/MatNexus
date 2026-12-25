@@ -18,9 +18,11 @@ from typing import Any
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.modules.tests.definitions import ensure_builtin_test_types
+from app.modules.tests.models import TestConditionField, TestType
 
 HEADER = "시편\t방향\t원본 파일명\t항복강도 (MPa)\t최대하중 (kN)"
 
@@ -181,6 +183,31 @@ class TestCreateMissing:
         listed = client.get(f"/api/samples/{sample_id}/specimens", headers=admin_headers)
         assert len(listed.json()) == 1
 
+    def test_같은_새_시편이_두_줄이면_시편은_하나_시험은_둘이다(
+        self, client: TestClient, admin_headers: dict[str, str], sample_id: str
+    ) -> None:
+        """**같은 새 시편을 두 번 만들어 500 이었다**(2026-12-22, 기능 점검 A7).
+
+        `MD-5` 와 `5`(방향 MD)는 같은 시편이다. 한 시편에 시험이 여럿인 것은 정상이라 둘째 줄은
+        그 시편의 다음 시험이 된다 — 미리보기도 시편을 하나만 만든다고 말한다.
+        """
+        lines = [HEADER, "MD-5\tMD\th1.tra\t300\t11", "5\tMD\th2.tra\t310\t12"]
+        seen = send(client, admin_headers, sample_id, lines, preview=True, create_missing=True)
+        assert seen.status_code == 200, seen.text
+        assert seen.json()["specimens_created"] == 1
+        assert [one["creates_specimen"] for one in seen.json()["items"]] == [True, False]
+
+        made = send(client, admin_headers, sample_id, lines, create_missing=True)
+        assert made.status_code == 200, made.text
+        body = made.json()
+        assert body["created"] == 2 and body["specimens_created"] == 1
+        first, second = body["items"]
+        assert first["specimen"] == second["specimen"]
+        assert first["run"] != second["run"]
+
+        listed = client.get(f"/api/samples/{sample_id}/specimens", headers=admin_headers)
+        assert [one["record_name"] for one in listed.json()].count(first["specimen"]) == 1
+
 
 class TestTwice:
     def test_같은_표를_두_번_붙여도_안_는다(
@@ -259,3 +286,59 @@ class TestColumns:
         )
         (item,) = made.json()["items"]
         assert item["summaries"]["operator"] == "홍길동"
+
+
+class Test글자_조건:
+    """**요약표의 조건도 시험 등록과 같은 판정이다**(2026-12-22, 기능 점검 A8).
+
+    숫자로만 읽던 때 글자 조건(센서 종류 · 시험 그룹)은 「못 읽었습니다」 로 버려지고, 글자
+    칸의 「1」 은 1.0 이 됐고, 선택지 밖의 값 · 빈 필수 조건도 말없이 지나갔다.
+    """
+
+    def test_글자_조건을_글자로_담는다(
+        self, client: TestClient, admin_headers: dict[str, str], sample_id: str
+    ) -> None:
+        made = send(
+            client,
+            admin_headers,
+            sample_id,
+            ["시편\t시험 그룹\t센서 종류\t탄성역 속도 (mm/min)", "MD-1\t1\tLVDT\t60"],
+        )
+        assert made.status_code == 200, made.text
+        (item,) = made.json()["items"]
+        assert item["conditions"] == {
+            "testing_group": "1",
+            "sensor_type": "LVDT",
+            "speed_elastic": pytest.approx(0.001),
+        }
+        assert not item["warnings"], item["warnings"]
+
+    def test_선택지_밖의_값과_빈_필수_조건을_말한다(
+        self,
+        client: TestClient,
+        admin_headers: dict[str, str],
+        sample_id: str,
+        db: Session,
+    ) -> None:
+        fields = {
+            one.key: one
+            for one in db.scalars(
+                select(TestConditionField)
+                .join(TestType, TestType.id == TestConditionField.test_type_id)
+                .where(TestType.key == "tensile")
+            )
+        }
+        fields["sensor_type"].value_type = "choice"
+        fields["sensor_type"].choices = ["LVDT", "비디오"]
+        fields["preload"].is_required = True
+        db.commit()
+
+        made = send(
+            client, admin_headers, sample_id, ["시편\t센서 종류", "MD-1\t레이저"], preview=True
+        )
+        (item,) = made.json()["items"]
+        assert item["status"] == "new"
+        assert item["conditions"] == {}
+        said = " ".join(item["warnings"])
+        assert "센서 종류" in said and "LVDT" in said, said
+        assert "필수 조건이 비어 있습니다: 예하중" in said, said

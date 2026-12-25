@@ -171,7 +171,17 @@ def run_group(
             f"{plugin_id} 가 모르는 설정입니다: {', '.join(unknown)} — 받는 설정: "
             f"{', '.join(sorted(known)) or '없음'}"
         )
-    outcome = plugin.fn(list(members), **typed_options(plugin.params, options or {}))
+    try:
+        outcome = plugin.fn(list(members), **typed_options(plugin.params, options or {}))
+    except ArithmeticError as exc:
+        # **수의 범위를 넘은 것도 「못 한다」 다**(2026-12-22, 기능 점검 F6). 크리프 식 ·
+        # Cowper- Symonds · S-N 의 `math.exp` 넘침과 0 나누기가 OverflowError ·
+        # ZeroDivisionError 로 나가 API 가 500 이었다 — 구성원의 값이나 설정이 그 식의 범위
+        # 밖이라는 뜻이다.
+        raise GroupError(
+            f"{plugin_id} 계산이 수의 범위를 넘었습니다({type(exc).__name__}: {exc}). "
+            f"구성원의 값 · 설정이 이 식이 다룰 수 있는 범위인지 보세요."
+        ) from exc
     if not isinstance(outcome, GroupOutcome):
         raise GroupError(f"{plugin_id} 가 GroupOutcome 을 안 돌려줬습니다.")
     return outcome

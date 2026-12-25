@@ -2856,6 +2856,8 @@ def search_by_property(
     hits: list[property_search.Hit] = []
     #: 세계마다 자른 수 — 어느 하나라도 `limit` 에 닿았으면 더 있을 수 있다.
     parts: list[int] = []
+    #: 줄 상한에서 먼저 잘린 세계가 있는가(`property_search.Found.cut`, 기능 점검 C4).
+    cut = False
     notes: list[str] = []
     if cond is not None:
         std = cond.standard
@@ -2904,7 +2906,7 @@ def search_by_property(
             else property_search.RESULT_WORLDS & wanted_worlds
         )
         if chosen.measured and from_results:
-            part = property_search.measured_hits(
+            got = property_search.measured_hits(
                 db,
                 scalar_keys=chosen.measured,
                 low=low,
@@ -2918,12 +2920,13 @@ def search_by_property(
                 center=center,
                 worlds=from_results,
             )
-            hits += part
-            parts.append(len(part))
+            hits += got.hits
+            parts.append(len(got.hits))
+            cut = cut or got.cut
         if chosen.measured and "measured" in from_results:
             # **묶음 결과도 잰 값이다**(Cowper-Symonds · Basquin · Prony …, 2026-10-08). 시험
             # 조건으로 거르면 안 본다 — 묶음에는 시험 한 건의 조건이 없다.
-            part = property_search.group_hits(
+            got = property_search.group_hits(
                 db,
                 scalar_keys=chosen.measured,
                 low=low,
@@ -2936,8 +2939,9 @@ def search_by_property(
                 min_tier=min_tier,
                 center=center,
             )
-            hits += part
-            parts.append(len(part))
+            hits += got.hits
+            parts.append(len(got.hits))
+            cut = cut or got.cut
             grouped_scalars = {
                 scalar
                 for plugin, scalar in registry.measured_by(chosen.key)
@@ -2949,7 +2953,7 @@ def search_by_property(
                 )
         if chosen.item_filters and (wanted_worlds is None or "internal" in wanted_worlds):
             for item, scale in chosen.item_filters:
-                part = property_search.internal_hits(
+                got = property_search.internal_hits(
                     db,
                     item=item,
                     low=low,
@@ -2963,8 +2967,9 @@ def search_by_property(
                     min_tier=min_tier,
                     center=center,
                 )
-                hits += part
-                parts.append(len(part))
+                hits += got.hits
+                parts.append(len(got.hits))
+                cut = cut or got.cut
         else:
             # **못 찾은 게 아니라 이어져 있지 않은 것이다.** 그 차이를 말한다.
             notes.append(
@@ -2981,7 +2986,7 @@ def search_by_property(
         unit=unit,
         range_si=[low, high],
         total=len(hits),
-        truncated=any(one >= limit for one in parts),
+        truncated=cut or any(one >= limit for one in parts),
         hits=[
             PropertyHitOut(
                 world=one.world,

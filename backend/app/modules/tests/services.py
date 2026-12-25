@@ -13,6 +13,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import logging
 import statistics
@@ -653,44 +654,53 @@ def _read_and_store(db: Session, run: TestRun, test_type: TestType) -> str:
             f"프로파일에서 그 열의 단위를 지정하거나 시험 종류 정의를 확인하세요.",
         )
 
-    renamed = _store_curves(db, run, parsed, version=how)
-    _store_summary(db, run, parsed)
-    run.temperature_step_count = _temperature_steps(parsed)
+    # **옛 곡선 파일은 커밋이 끝나야 지운다**(2026-12-22, 기능 점검 A2). 새 파일은 다른
+    # 이름으로 쓰므로, 뒤에서 저장이 막혀 행이 되돌아가도 행이 가리키는 옛 파일은 그대로 있다.
+    files = _CurveFiles()
+    try:
+        renamed = _store_curves(db, run, parsed, version=how, files=files)
+        _store_summary(db, run, parsed)
+        run.temperature_step_count = _temperature_steps(parsed)
 
-    run.source_metadata = dict(parsed.metadata)
-    unread = _apply_dimensions(db, run, parsed)
-    typed = dict(run.conditions or {})
-    filled = _apply_record(db, run, parsed)
-    filled += _apply_conditions(db, run, test_type, parsed)
-    steady = _temperature_from_channel(db, run, test_type, parsed)
-    run.checks = [*_checks(db, run, test_type, parsed, typed, unread), *steady]
-    run.parser_version = how[:80]
-    run.status = "parsed"
-    run.parse_error = None
-    # **다 읽은 뒤에 도메인이 할 일.** 파싱은 무엇을 하는지 모른다 — 점탄성이
-    # 장비가 겹쳐 준 표를 마스터커브로 등록하는 것이 여기 걸린다(`parse_hooks`).
-    # 훅에서 난 오류는 경고가 될 뿐 읽기를 실패시키지 않는다.
-    db.flush()
-    # 같은 말은 한 번 — 읽기 경고가 점검으로도 올라간다(`_truncated_tables`).
-    notes = list(
-        dict.fromkeys(
-            [
-                *picked,
-                *parsed.warnings,
-                *renamed,
-                *(one["message"] for one in run.checks),
-                *filled,
-                *parse_hooks.fire_parsed(db, run),
-            ]
+        run.source_metadata = dict(parsed.metadata)
+        unread = _apply_dimensions(db, run, parsed)
+        typed = dict(run.conditions or {})
+        filled = _apply_record(db, run, parsed)
+        filled += _apply_conditions(db, run, test_type, parsed)
+        steady = _temperature_from_channel(db, run, test_type, parsed)
+        run.checks = [*_checks(db, run, test_type, parsed, typed, unread), *steady]
+        run.parser_version = how[:80]
+        run.status = "parsed"
+        run.parse_error = None
+        # **다 읽은 뒤에 도메인이 할 일.** 파싱은 무엇을 하는지 모른다 — 점탄성이
+        # 장비가 겹쳐 준 표를 마스터커브로 등록하는 것이 여기 걸린다(`parse_hooks`).
+        # 훅에서 난 오류는 경고가 될 뿐 읽기를 실패시키지 않는다.
+        db.flush()
+        # 같은 말은 한 번 — 읽기 경고가 점검으로도 올라간다(`_truncated_tables`).
+        notes = list(
+            dict.fromkeys(
+                [
+                    *picked,
+                    *parsed.warnings,
+                    *renamed,
+                    *(one["message"] for one in run.checks),
+                    *filled,
+                    *parse_hooks.fire_parsed(db, run),
+                ]
+            )
         )
-    )
-    if notes:
-        # 경고는 실패가 아니지만 사라지면 안 된다. 상세 화면이 그대로 보여 준다.
-        run.source_metadata = {
-            **run.source_metadata,
-            "_warnings": " / ".join(notes),
-        }
-    db.commit()
+        if notes:
+            # 경고는 실패가 아니지만 사라지면 안 된다. 상세 화면이 그대로 보여 준다.
+            run.source_metadata = {
+                **run.source_metadata,
+                "_warnings": " / ".join(notes),
+            }
+        db.commit()
+    except BaseException:
+        # 행은 되돌아가 옛 파일을 가리킨다 — 이번에 새로 쓴 것만 치운다.
+        _drop_curve_files(db, files.written - files.replaced, check_rows=False)
+        raise
+    _drop_curve_files(db, files.replaced - files.written, check_rows=True)
     logger.info(
         "파싱 완료 %s — 곡선 %d개 (%s, 경고 %d)",
         run.record_name,
@@ -1545,7 +1555,9 @@ def _temperature_steps(parsed: ParsedTest) -> int | None:
     return viscoelastic.count_temperature_levels(found)
 
 
-def _store_curves(db: Session, run: TestRun, parsed: ParsedTest, *, version: str) -> list[str]:
+def _store_curves(
+    db: Session, run: TestRun, parsed: ParsedTest, *, version: str, files: _CurveFiles
+) -> list[str]:
     """곡선을 전부 Parquet 으로 쓰고 Curve 행을 만든다. **키를 바꿔 저장한 것**을 돌려준다.
 
     **한 파일이 곡선을 여럿 낼 수 있다.** 실측: TA DMA850 주파수-온도 스윕은
@@ -1557,13 +1569,19 @@ def _store_curves(db: Session, run: TestRun, parsed: ParsedTest, *, version: str
     하고, 프로파일을 고쳐 곡선 수가 줄면 없어진 것이 남는다.
 
     **값이 바뀌었으면 시험에 그때를 남긴다**(`TestRun.curves_changed_at`, 2026-12-18) — 그 전의
-    처리 결과가 「낡음」 으로 보이게(`result_staleness`). 있던 곡선이 없어져도 바뀐 것이다. 옛
-    파일은 같은 이름으로 덮이므로 **쓰기 전에** 견준다(`_values_changed`).
+    처리 결과가 「낡음」 으로 보이게(`result_staleness`). 있던 곡선이 없어져도 바뀐 것이다.
+
+    **파일 이름에 내용의 지문을 넣는다**(2026-12-22, 기능 점검 A2). 전에는 `<키>.parquet`
+    하나를 커밋 전에 덮어써서, 그 뒤 저장이 막히면 행은 옛 곡선(옛 sha · 행 수)으로
+    되돌아가는데 파일은 새 내용이었고 옛 곡선은 어디에도 없었다. 이제 값이 다르면 다른 파일이
+    되고, 옛 파일은 커밋이 끝난 뒤 `_read_and_store` 가 지운다. 쓰고 갈아 낀 경로는 `files` 에
+    남긴다.
     """
     directory = f"{filestore.run_dir(run.id, run.created_at)}/curves"
     before: dict[str, tuple[str | None, str]] = {}
     for existing in db.scalars(select(Curve).where(Curve.test_run_id == run.id)):
         before[existing.key] = (existing.sha256, existing.storage_path)
+        files.replaced.add(existing.storage_path)
         db.delete(existing)
     db.flush()
     changed = False
@@ -1587,9 +1605,11 @@ def _store_curves(db: Session, run: TestRun, parsed: ParsedTest, *, version: str
         payload = curves.to_parquet(curve.channels)
         if key in before and not changed:
             changed = _values_changed(*before[key], payload)
+        digest = hashlib.sha256(payload).hexdigest()
         stored = filestore.write_bytes(
-            payload, relative_dir=directory, filename=f"{key}.parquet"
+            payload, relative_dir=directory, filename=f"{key}-{digest[:16]}.parquet"
         )
+        files.written.add(stored.relative_path)
         db.add(
             Curve(
                 test_run_id=run.id,
@@ -1623,6 +1643,32 @@ def _store_curves(db: Session, run: TestRun, parsed: ParsedTest, *, version: str
     if changed or set(before) - taken:
         run.curves_changed_at = _now()
     return renamed
+
+
+@dataclasses.dataclass
+class _CurveFiles:
+    """한 번의 읽기가 쓴 곡선 파일(`written`)과 갈아 낀 옛 행의 파일(`replaced`)."""
+
+    written: set[str] = dataclasses.field(default_factory=set)
+    replaced: set[str] = dataclasses.field(default_factory=set)
+
+
+def _drop_curve_files(db: Session, paths: set[str], *, check_rows: bool) -> None:
+    """곡선 파일을 치운다. **실패해도 읽기를 실패시키지 않는다** — 남는 것은 파일 하나다.
+
+    `check_rows` 면 아직 어느 곡선 행이 가리키는 파일은 남긴다(커밋 뒤 옛 파일을 지울 때).
+    """
+    if not paths:
+        return
+    try:
+        if check_rows:
+            paths = paths - set(
+                db.scalars(select(Curve.storage_path).where(Curve.storage_path.in_(paths)))
+            )
+        for path in paths:
+            filestore.delete_file(path)
+    except Exception:
+        logger.warning("곡선 파일을 치우지 못했습니다: %s", sorted(paths), exc_info=True)
 
 
 def _values_changed(sha256: str | None, path: str, payload: bytes) -> bool:

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import math
 import uuid
 from typing import Any
 
@@ -35,6 +36,8 @@ def normalize_conditions(
     test_type: TestType,
     raw: dict[str, Any],
     given_units: dict[str, str] | None = None,
+    *,
+    require: bool = True,
 ) -> tuple[dict[str, Any], dict[str, str]]:
     """조건 입력을 정의에 맞춰 검증하고 SI 로 바꾼다.
 
@@ -52,6 +55,9 @@ def normalize_conditions(
 
     돌려주는 둘째 값은 입력 단위다 — SI 로 바꿔 저장하되 무엇으로 입력했는지
     남긴다(ADR 0004).
+
+    `require=False` 는 **일부만 채우는 자리**(커넥터의 온도 · 습도 힌트)다 — 빈 필수 칸을
+    막지 않는다. 값이 있는 칸의 검사(단위 · 차원 · 선택지)는 그대로다.
     """
     supplied = given_units or {}
     fields = {field.key: field for field in condition_fields(db, test_type.id)}
@@ -68,38 +74,47 @@ def normalize_conditions(
 
     for key, field in fields.items():
         if key not in raw or raw[key] is None or raw[key] == "":
-            if field.is_required:
+            if field.is_required and require:
                 raise AppError(
                     "MNX-TESTS-0005", f"'{field.label}' 은 필수 조건입니다.", status=422
                 )
             continue
 
-        given = raw[key]
-        if field.value_type == "number":
-            number = _as_number(given, field.label)
-            unit = supplied.get(key) or field.si_unit
-            if unit:
-                values[key] = _to_si_checked(number, unit, field)
-                input_units[key] = unit
-            else:
-                values[key] = number
-        elif field.value_type == "choice":
-            allowed = field.choices or []
-            if given not in allowed:
-                raise AppError(
-                    "MNX-TESTS-0007",
-                    f"'{field.label}' 은 {', '.join(allowed)} 중 하나여야 합니다.",
-                    status=422,
-                )
-            values[key] = given
-        elif field.value_type == "boolean":
-            values[key] = bool(given)
-        elif field.value_type == "date":
-            values[key] = str(given)
-        else:
-            values[key] = str(given)
+        value, unit = normalize_value(field, raw[key], supplied.get(key))
+        values[key] = value
+        if unit:
+            input_units[key] = unit
 
     return values, input_units
+
+
+def normalize_value(
+    field: TestConditionField, given: Any, unit: str | None = None
+) -> tuple[Any, str | None]:
+    """**칸 하나**를 정의에 맞춰 검증하고 SI 로 — 둘째 값은 입력 단위(숫자 칸만).
+
+    요약표 흡수가 줄마다 칸마다 부른다(2026-12-22, 기능 점검 A8). 전에는 거기서 조건을
+    숫자로만 읽어 글자 조건(하중 방식 · 시험 그룹)이 버려지고, 선택지 검사가 없고, 글자 칸의
+    「1」 이 1.0 이 됐다 — 시험 등록과 같은 판정을 쓰게 한다.
+    """
+    if field.value_type == "number":
+        number = _as_number(given, field.label)
+        unit = unit or field.si_unit
+        if unit:
+            return _to_si_checked(number, unit, field), unit
+        return number, None
+    if field.value_type == "choice":
+        allowed = field.choices or []
+        if given not in allowed:
+            raise AppError(
+                "MNX-TESTS-0007",
+                f"'{field.label}' 은 {', '.join(allowed)} 중 하나여야 합니다.",
+                status=422,
+            )
+        return given, None
+    if field.value_type == "boolean":
+        return _as_boolean(given, field.label), None
+    return str(given), None
 
 
 def _to_si_checked(number: float, unit: str, field: TestConditionField) -> float:
@@ -128,7 +143,43 @@ def _to_si_checked(number: float, unit: str, field: TestConditionField) -> float
 
 
 def _as_number(given: Any, label: str) -> float:
+    """숫자로 읽는다. **`NaN` · `inf` 는 숫자가 아니다**(2026-12-22, 기능 점검 A4) — `float()`
+    는 받아 주지만 JSONB 가 거절해, 파일 · 폼 어디로 와도 저장에서 500 이었다."""
     try:
-        return float(given)
+        number = float(given)
     except (TypeError, ValueError) as exc:
         raise AppError("MNX-TESTS-0008", f"'{label}' 은 숫자여야 합니다.", status=422) from exc
+    if not math.isfinite(number):
+        raise AppError(
+            "MNX-TESTS-0008",
+            f"'{label}' 은 숫자여야 합니다 — {given!r} 는 값이 아닙니다.",
+            status=422,
+        )
+    return number
+
+
+#: 예/아니오 조건이 받는 표기(대소문자 무시) — 화면 · 커넥터 · 요약표가 쓰는 것.
+TRUE_TEXTS = frozenset({"true", "yes", "y", "1", "on", "o", "예", "네", "참"})
+FALSE_TEXTS = frozenset({"false", "no", "n", "0", "off", "x", "아니오", "아니요", "거짓"})
+
+
+def _as_boolean(given: Any, label: str) -> bool:
+    """예/아니오로 읽는다. **`bool()` 로 바꾸지 않는다**(2026-12-22, 기능 점검 A3).
+
+    `bool("아니오")` · `bool("false")` · `bool("0")` 은 전부 참이다 — 글자 상자로 받던 때
+    「아니오」 라고 적은 조건이 「예」 로 저장됐다. 아는 표기만 받고 나머지는 거절한다.
+    """
+    if isinstance(given, bool):
+        return given
+    if isinstance(given, int | float) and given in (0, 1):
+        return bool(given)
+    text = str(given).strip().lower()
+    if text in TRUE_TEXTS:
+        return True
+    if text in FALSE_TEXTS:
+        return False
+    raise AppError(
+        "MNX-TESTS-0007",
+        f"'{label}' 은 예 · 아니오 중 하나여야 합니다 — {given!r} 는 알 수 없습니다.",
+        status=422,
+    )

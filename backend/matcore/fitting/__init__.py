@@ -885,12 +885,27 @@ def fit_with(family: Family, plastic_strain: np.ndarray, true_stress: np.ndarray
 
         jacobian = analytic
 
-    solved = least_squares(
-        residual, initial, jac=jacobian, bounds=(lower, upper), max_nfev=5000
-    )
-    fitted = np.asarray(solved.x, dtype=np.float64)
-
-    predicted = family.evaluate(fitted, strain)
+    # **식이 이 데이터에서 계산되지 않으면 그 식만 못 맞춘 것이다**(2026-12-22, 기능 점검 F4).
+    # 사람이 정의한 식에 `log(x)` 가 있으면 x=0 점에서 잔차가 유한하지 않아 scipy 가 ValueError
+    # 를 냈고, `compare` 는 FittingError 만 받아서 Voce 같은 다른 식의 결과까지 함께 500 으로
+    # 사라졌다. 0 나누기 · 넘침(ArithmeticError)도 같은 자리다.
+    try:
+        solved = least_squares(
+            residual, initial, jac=jacobian, bounds=(lower, upper), max_nfev=5000
+        )
+        fitted = np.asarray(solved.x, dtype=np.float64)
+        predicted = family.evaluate(fitted, strain)
+    except (ValueError, ArithmeticError) as exc:
+        raise FittingError(
+            f"{family.label} 을 이 데이터에서 계산할 수 없습니다 — {exc}. 식의 log · 나누기 · "
+            f"거듭제곱이 적합 구간({float(strain[0]):.5g}~{float(strain[-1]):.5g})에서 "
+            f"성립하는지 보세요."
+        ) from exc
+    if not np.all(np.isfinite(predicted)):
+        raise FittingError(
+            f"{family.label} 의 적합 결과가 일부 점에서 유한하지 않습니다 — 식이 적합 구간"
+            f"({float(strain[0]):.5g}~{float(strain[-1]):.5g})에서 성립하는지 보세요."
+        )
     errors = predicted - stress
     rmse = float(np.sqrt(np.mean(errors**2)))
     total = float(np.sum((stress - np.mean(stress)) ** 2))

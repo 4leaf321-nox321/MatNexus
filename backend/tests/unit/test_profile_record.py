@@ -507,3 +507,37 @@ class Test온도_램프를_등온_구간으로:
         rule = {**self.RULE, "tables": {"mode": "first"}}
         parsed = profiles.apply(rule, self.ramp())
         assert len(parsed.all_curves) == 1
+
+
+class Test못_잰_값:
+    """**장비가 못 잰 값을 `NaN` 으로 적는다**(2026-12-22, 기능 점검 A4).
+
+    조건 칸에 그대로 넘기면 `float("NaN")` 이 숫자로 통과하고 JSONB 가 거절해 읽기가 통째로
+    실패했다 — 어느 칸인지도 안 알리고. `Unknown` 과 같이 「안 적은 것」 이다.
+    """
+
+    def test_조건_칸의_NaN_은_안_적은_것이다(self) -> None:
+        rule = {
+            **BASE,
+            "conditions": {
+                "Preload": {"field": "preload", "unit": "N"},
+                "Speed": {"field": "speed_elastic", "unit": "mm/min"},
+            },
+        }
+        parsed = profiles.apply(rule, made(Preload="NaN", Speed="10"))
+        assert parsed.conditions == {"speed_elastic": "10"}
+        assert parsed.condition_units == {"speed_elastic": "mm/min"}
+
+    def test_조건으로_들어와도_숫자로_치지_않는다(self) -> None:
+        """파일 말고 폼 · API 로 와도 같은 자리에서 막힌다 — 무엇이 틀렸는지 말하고(422)."""
+        import pytest
+
+        from app.shared.conditions import _as_number
+        from app.shared.errors import AppError
+
+        for given in ("NaN", "nan", "inf", "-Infinity", float("nan")):
+            with pytest.raises(AppError) as caught:
+                _as_number(given, "예하중")
+            assert caught.value.status == 422
+            assert "예하중" in caught.value.message
+        assert _as_number("1e3", "예하중") == 1000.0

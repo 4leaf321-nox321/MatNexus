@@ -430,7 +430,7 @@ class Test알림:
     """게시판을 들여다보지 않아도 **내 건이 움직이면 안다.**
 
     새 건은 관리자에게, 남이 옮기거나 말을 보태면 낸 사람에게, 낸 사람이 다시
-    열면 마지막으로 다룬 관리자에게. 자기가 한 일은 자기에게 안 간다.
+    열면 관리자 모두에게(2026-12-22). 자기가 한 일은 자기에게 안 간다.
     """
 
     def _inbox(self, client: TestClient, headers: dict[str, str]) -> list[str]:
@@ -481,7 +481,7 @@ class Test알림:
         # 관리자는 자기가 옮긴 것으로 알림을 받지 않는다.
         assert not any("→" in one for one in self._inbox(client, admin_headers))
 
-        # 낸 사람이 다시 열면 — 마지막으로 다룬 관리자에게 간다.
+        # 낸 사람이 다시 열면 — 관리자에게 간다.
         _move(client, hong, item["id"], "open", note="아직 느립니다")
         drain(db)
         assert any("해결 → 등록" in one for one in self._inbox(client, admin_headers))
@@ -492,6 +492,62 @@ class Test알림:
         assert any("말을 보탰습니다" in one for one in self._inbox(client, hong))
         detail = client.get("/api/notifications", headers=hong).json()[0]
         assert detail["link"] == f"/voc/{item['id']}"
+
+    def test_다시_열면_다룬_사람이_없어도_관리자_모두가_안다(
+        self,
+        client: TestClient,
+        db: Session,
+        workspace: Workspace,
+        admin: User,
+        admin_headers: dict[str, str],
+    ) -> None:
+        """2026-12-22 기능 점검 E3 — 다시 열기를 마지막으로 다룬 관리자 한 사람에게만 보내,
+        그 사람이 정지 · 퇴사하면 다시 열린 줄 아무도 몰랐다."""
+        from app.jobs import handlers, queue, worker
+
+        def drain() -> None:
+            handlers.load_all()
+            while worker.run_once(session=db):
+                pass
+
+        hong = member_headers(client, db, workspace)
+        kang = login_as(client, db, workspace, email="kang", name="강관리")
+        other = db.query(User).filter(User.email == "kang").one()
+        other.is_system_admin = True
+        db.commit()
+        for user in db.query(User).all():
+            queue.enqueue(
+                db, kind="notifications.ensure_rules", payload={"user_id": str(user.id)}
+            )
+        db.commit()
+        drain()
+
+        item = _voc(client, hong, title="그래프가 깨져요")
+        _move(client, admin_headers, item["id"], "resolved", note="고쳤습니다")
+        drain()
+        before = len(self._inbox(client, kang))
+
+        # 다룬 관리자가 멀쩡해도 — 다시 열린 것은 다른 관리자도 안다.
+        _move(client, hong, item["id"], "open", note="여전히 깨집니다")
+        drain()
+        titles = self._inbox(client, kang)
+        assert len(titles) == before + 1
+        assert any("해결 → 등록" in one for one in titles), titles
+
+        # 다른 건 — 다룬 관리자가 정지된 뒤 말만 보태도 그 사람 대신 관리자 모두에게.
+        second = _voc(client, hong, title="저장이 느려요")
+        _move(client, admin_headers, second["id"], "resolved", note="고쳤습니다")
+        handled = db.get(User, admin.id)
+        assert handled is not None
+        handled.status = "suspended"
+        db.commit()
+        drain()
+        before = len(self._inbox(client, kang))
+        _move(client, hong, second["id"], None, note="캡처 붙였습니다")
+        drain()
+        titles = self._inbox(client, kang)
+        assert len(titles) == before + 1
+        assert any("말을 보탰습니다" in one for one in titles), titles
 
 
 class Test첨부:

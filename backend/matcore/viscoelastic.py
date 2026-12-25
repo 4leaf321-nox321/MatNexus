@@ -521,11 +521,7 @@ def master_curve(
 
     grid = np.linspace(lower, upper, points)
     storage = _blend(grid, [(x, y) for x, y, _ in moved])
-    loss = (
-        _blend(grid, [(x, z) for x, _, z in moved if z is not None])
-        if all(z is not None for _, _, z in moved)
-        else None
-    )
+    loss = _blend_loss(grid, moved, notes)
     window = max(float(np.ptp(ordered[0].log_frequency())), 1e-9)
     widening = (upper - lower) / window
     notes.append(
@@ -554,6 +550,43 @@ def master_curve(
         parameters=parameters,
         notes=tuple(notes),
     )
+
+
+def _blend_loss(
+    grid: np.ndarray,
+    moved: list[tuple[np.ndarray, np.ndarray, np.ndarray | None]],
+    notes: list[str],
+) -> np.ndarray | None:
+    """손실 탄성률을 겹친다 — **0 이하 점은 빼고 센다**(2026-12-22, 기능 점검 F5).
+
+    겹치기는 로그 축이라 0 이하 점은 `log10` 이 NaN 을 냈고, 그 NaN 이 마스터커브에 남아 Prony
+    입력 검사(음수 거절)를 지나 scipy 에서 500 이 됐다. 손실이 작은 구간에서는 장비의 위상
+    오차로 0 근처 음수가 흔히 찍힌다 — 저장 탄성률과 달리 그 점 때문에 겹치기를 통째로 막지
+    않고, 뺀 수를 말한다. 빼고 나서 겹칠 수 없으면 손실 없이 낸다(Prony 가 그 이유로 멈춘다).
+    """
+    kept: list[tuple[np.ndarray, np.ndarray]] = []
+    dropped = 0
+    for x, _, z in moved:
+        if z is None:
+            return None
+        good = np.isfinite(z) & (z > 0)
+        dropped += int(np.count_nonzero(~good))
+        kept.append((x[good], z[good]))
+    try:
+        if any(len(z) < 2 for _, z in kept):
+            raise ViscoelasticError("양수 점이 둘이 안 되는 온도가 있습니다.")
+        blended = _blend(grid, kept)
+    except ViscoelasticError as exc:
+        notes.append(
+            f"손실 탄성률은 겹치지 않았습니다 — 0 이하 · 빈 점 {dropped}개를 빼고 나니 {exc}"
+        )
+        return None
+    if dropped:
+        notes.append(
+            f"손실 탄성률의 0 이하 · 빈 점 {dropped}개는 로그로 겹칠 수 없어 뺐습니다 "
+            f"(손실이 작은 구간에서 장비의 위상 오차로 생긴다)."
+        )
+    return blended
 
 
 def _blend(grid: np.ndarray, curves: list[tuple[np.ndarray, np.ndarray]]) -> np.ndarray:

@@ -970,7 +970,7 @@ class SummaryImportItemOut(BaseModel):
     """이 줄이 시편까지 만드는가. **켜 두면 표가 시편을 늘린다** — 보여야 한다."""
     run: str | None = None
     """만들어진 시험 이름. 미리보기에서는 비어 있다."""
-    conditions: dict[str, float] = {}
+    conditions: dict[str, bool | float | str] = {}
     summaries: dict[str, float | str] = {}
     reason: str | None = None
     warnings: list[str] = []
